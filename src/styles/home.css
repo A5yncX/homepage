@@ -1,0 +1,1646 @@
+/* ==========================================================================
+   ASYNCX HOMEPAGE STYLES — Iteration 11 (D31)
+   Strictly TRON Dark-only · Centered 50% Alternating Thread · Outer-Edge Card ·
+   Choreographed 90° Thread ⇄ Tape Morph · Lieflat Single-Layer SVG Minimap
+   ========================================================================== */
+
+@font-face {
+  font-family: 'Share Tech Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/share-tech-mono-400.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Chakra Petch';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../assets/fonts/chakra-petch-600.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Chakra Petch';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../assets/fonts/chakra-petch-700.woff2') format('woff2');
+}
+
+.ax-home,
+.ax-morph-layer {
+  --line-outer: var(--ax-rule-outer);
+  --line-inner: var(--ax-rule-inner);
+  --ax-ind-display: 'Chakra Petch', 'Share Tech Mono', 'HarmonyOS Sans SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --ax-ind-mono: 'Share Tech Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --ax-ind-cjk: 'Chakra Petch', 'HarmonyOS Sans SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  /* lieflat-charts 6-step single-hue lightness ladder (TRON dark: slate -> steel -> #37D0FF peak) */
+  --ax-map-step-0: #152230;
+  --ax-map-step-1: #1C354A;
+  --ax-map-step-2: #224F6C;
+  --ax-map-step-3: #287398;
+  --ax-map-step-4: #30A1CC;
+  --ax-map-step-5: #37D0FF;
+}
+
+.ax-home {
+  position: relative;
+  width: 100%;
+  min-width: 100%;
+  max-width: none;
+  background-color: transparent;
+}
+
+.ax-home [hidden] {
+  display: none !important;
+}
+
+/* Fixed Full-Viewport WebGL2 Fluid / Liquid / Beam-to-Spine Canvas (z-index: 0) */
+.ax-fluid-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  z-index: 0;
+  pointer-events: none;
+  display: block;
+}
+
+.ax-fluid-canvas.is-fallback {
+  background: radial-gradient(ellipse 70% 60% at 50% 45%, #0c2236 0%, #04060a 75%);
+}
+
+/* Cinematic Opening Preloader (~1.2s, non-blocking after completion) */
+.ax-preloader {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  pointer-events: auto;
+}
+
+.ax-preloader.is-done {
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+}
+
+.ax-preloader-half {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 50%;
+  background-color: var(--ax-bg);
+}
+
+.ax-preloader-half--top {
+  top: 0;
+}
+
+.ax-preloader-half--bottom {
+  bottom: 0;
+}
+
+.ax-preloader-hairline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background-color: var(--ax-accent);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+}
+
+/* Shared quiet inline links (comfortable >= 28px interactive hit height) */
+.ax-quiet-link {
+  border: 0;
+  padding: 5px 2px;
+  margin: 0;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  background: transparent;
+  font-family: var(--ax-ind-mono);
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  color: var(--ax-ink-secondary);
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ax-quiet-link:hover {
+    color: var(--ax-ink);
+  }
+}
+
+.ax-quiet-sep {
+  color: var(--ax-ink-muted);
+  opacity: 0.55;
+  user-select: none;
+}
+
+/* Obys Grids03 @keyframes rule-sweep hover underline */
+@keyframes rule-sweep {
+  0% { transform: scaleX(0); transform-origin: 0 50%; }
+  100% { transform: scaleX(1); transform-origin: 0 50%; }
+}
+
+.obys-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.obys-link::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 1px;
+  height: 1px;
+  background-color: currentColor;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .obys-link:hover::after {
+    animation: rule-sweep 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+
+/* ==========================================================================
+   PAGE 1: FRAMELESS OPEN HERO — 2D Semi-Transparent Difference [AsyncX]©
+   ========================================================================== */
+.ax-hero {
+  position: relative;
+  height: 100vh;
+  min-height: 560px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background-color: transparent;
+  border: 0;
+  --ax-backdrop-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ax-hero-center-stage {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 clamp(14px, 3vw, 40px);
+}
+
+.ax-asyncx-lockup {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(6px, 2vw, 30px);
+  max-width: calc(100% - 16px);
+  color: rgba(246, 250, 255, 0.88);
+  mix-blend-mode: difference;
+  line-height: 1;
+  user-select: none;
+}
+
+.ax-bracket-svg {
+  width: clamp(16px, 4.8vw, 68px);
+  height: clamp(44px, 12.6vw, 184px);
+  color: currentColor;
+  flex-shrink: 0;
+}
+
+.ax-brand-word-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0;
+  min-width: 0;
+}
+
+.ax-brand-part {
+  position: relative;
+  border: 0;
+  padding: 4px 0;
+  margin: 0;
+  background: transparent;
+  font-family: var(--ax-ind-display);
+  font-size: clamp(28px, 10.4vw, 152px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 0.90;
+  color: currentColor;
+  cursor: pointer;
+  transition: opacity 0.28s var(--ax-backdrop-ease);
+}
+
+.ax-brand-part--x {
+  padding-left: clamp(1px, 0.2vw, 3px);
+}
+
+.ax-hero[data-active-backdrop='async'] .ax-brand-part--x,
+.ax-hero[data-active-backdrop='x'] .ax-brand-part--async {
+  opacity: 0.34;
+}
+
+.ax-brand-part:focus-visible {
+  outline: 2px solid var(--ax-accent);
+  outline-offset: 8px;
+}
+
+.ax-brand-copy-sup {
+  align-self: flex-start;
+  margin-top: 2px;
+  margin-left: clamp(-2px, -0.4vw, -6px);
+  font-family: var(--ax-ind-mono);
+  font-size: clamp(10px, 1.1vw, 14px);
+  font-weight: 400;
+  color: currentColor;
+  opacity: 0.65;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.ax-backdrop-caption {
+  position: relative;
+  z-index: 2;
+  margin-top: 24px;
+  min-height: 18px;
+  font-family: var(--ax-ind-mono);
+  font-size: 12.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ax-ink);
+  opacity: 0;
+  transform: translateY(5px);
+  transition:
+    opacity 0.28s var(--ax-backdrop-ease),
+    transform 0.28s var(--ax-backdrop-ease);
+}
+
+.ax-hero[data-active-backdrop='async'] .ax-backdrop-caption,
+.ax-hero[data-active-backdrop='x'] .ax-backdrop-caption {
+  opacity: 0.94;
+  transform: translateY(0);
+}
+
+/* ==========================================================================
+   FLOATING PAGE 2 HUD + MATCHING DEEP-VOID TOP/BOTTOM EDGE VIGNETTES (#04060A)
+   Completely hidden on Page 1 Hero [AsyncX] so the open canvas stays pure!
+   ========================================================================== */
+.ax-edge-vignette {
+  position: fixed;
+  left: 0;
+  right: 0;
+  height: 108px;
+  z-index: 20;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ax-edge-vignette--top {
+  top: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(4, 6, 10, 0.98) 0%,
+    rgba(4, 6, 10, 0.88) 38%,
+    rgba(4, 6, 10, 0.42) 72%,
+    rgba(4, 6, 10, 0) 100%
+  );
+}
+
+.ax-edge-vignette--bottom {
+  bottom: 0;
+  background: linear-gradient(
+    to top,
+    rgba(4, 6, 10, 0.98) 0%,
+    rgba(4, 6, 10, 0.88) 38%,
+    rgba(4, 6, 10, 0.42) 72%,
+    rgba(4, 6, 10, 0) 100%
+  );
+}
+
+.ax-home.is-hud-visible .ax-edge-vignette {
+  opacity: 1;
+}
+
+/* ==========================================================================
+   PAGE 2: FULL-SCREEN STREAM SHELL & FLOATING TOP CONTROL BAR
+   ========================================================================== */
+.ax-stream-section {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  min-height: 100vh;
+  background-color: transparent;
+  padding: 86px clamp(16px, 2.2vw, 32px) 108px;
+}
+
+.ax-thread-host,
+.ax-tape-pane {
+  position: relative;
+  z-index: 2;
+}
+
+.ax-stream-wrap {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+}
+
+/* Floating Fixed Top Control Bar (Thread / Tape + 5 Source Filters, Page 2 only) */
+.ax-stream-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 18px clamp(16px, 2.2vw, 32px) 12px;
+  border: 0;
+  background: transparent;
+  opacity: 0;
+  transform: translate3d(0, -10px, 0);
+  pointer-events: none;
+  transition:
+    opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ax-home.is-hud-visible .ax-stream-bar {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+.ax-inline-group {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.ax-tab-indicator {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 1px;
+  width: 0;
+  background-color: var(--ax-accent);
+  pointer-events: none;
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ax-inline-tab {
+  position: relative;
+  border: 0;
+  padding: 5px 2px;
+  min-height: 28px;
+  margin: 0;
+  background: transparent;
+  font-family: var(--ax-ind-mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--ax-ink-muted);
+  cursor: pointer;
+  transition: color 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ax-inline-tab:hover {
+    color: var(--ax-ink);
+  }
+}
+
+.ax-inline-tab.is-active {
+  color: var(--ax-ink);
+}
+
+.ax-tape-scale-bar .ax-inline-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background-color: var(--ax-accent);
+}
+
+/* ==========================================================================
+   MECHANICAL ODOMETER DIGIT DRUMS (0..9 vertical rollers)
+   ========================================================================== */
+.ax-odo,
+.ax-odo-plain {
+  font-variant-numeric: tabular-nums;
+}
+
+.ax-odo {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.ax-odo-digit {
+  display: inline-block;
+  height: 1.2em;
+  line-height: 1.2em;
+  overflow: hidden;
+  vertical-align: -0.18em;
+}
+
+.ax-odo-strip {
+  display: flex;
+  flex-direction: column;
+}
+
+.ax-odo-strip > span {
+  display: block;
+  height: 1.2em;
+  line-height: 1.2em;
+  text-align: center;
+}
+
+.ax-odo-sep {
+  display: inline-block;
+}
+
+/* ==========================================================================
+   CENTERED 50% ALTERNATING SWISS THREAD TIMELINE + OUTER-EDGE DETAIL CARD
+   ========================================================================== */
+.ax-thread-layout {
+  position: relative;
+  width: 100%;
+}
+
+.ax-thread-column {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.ax-thread-timeline {
+  position: relative;
+  width: 100%;
+  padding-top: 22px;
+  padding-bottom: 18px;
+}
+
+/* Continuous 1px vertical spine centered at EXACT 50% of the canvas (0.000px beam lock!) */
+.ax-thread-spine {
+  position: absolute;
+  top: -76px;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    var(--line-outer) 108px,
+    var(--line-outer) calc(100% - 16px),
+    transparent 100%
+  );
+}
+
+/* Month marker straddling the 50% central spine */
+.ax-trace-month-row {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  margin-top: 30px;
+  margin-bottom: 10px;
+}
+
+.ax-trace-month-row:first-of-type {
+  margin-top: 0;
+}
+
+.ax-trace-month-label {
+  display: inline-block;
+  padding: 2px 12px;
+  background-color: var(--ax-bg);
+  border: 1px solid var(--line-inner);
+  font-family: var(--ax-ind-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ax-ink-secondary);
+}
+
+.ax-trace-day-group {
+  position: relative;
+  margin-bottom: 18px;
+}
+
+.ax-trace-day-marker {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+
+.ax-trace-day-label {
+  display: inline-block;
+  padding: 1px 10px;
+  background-color: var(--ax-bg);
+  font-family: var(--ax-ind-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  color: var(--ax-ink-muted);
+  white-space: nowrap;
+}
+
+.ax-trace-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 3-track symmetric grid centered around the 50% spine */
+.ax-trace-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr);
+  align-items: center;
+}
+
+.ax-trace-axis-cell {
+  grid-column: 2;
+  grid-row: 1;
+  position: relative;
+  width: 36px;
+  height: 100%;
+  min-height: 44px;
+  pointer-events: none;
+}
+
+/* 1px horizontal short leader connecting the center node to the active wing */
+.ax-trace-leader {
+  position: absolute;
+  top: 50%;
+  height: 1px;
+  width: 14px;
+  transform: translateY(-50%);
+  background-color: var(--line-inner);
+  transition: background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ax-trace-item.is-left .ax-trace-leader {
+  right: 50%;
+  margin-right: 4px;
+}
+
+.ax-trace-item.is-right .ax-trace-leader {
+  left: 50%;
+  margin-left: 4px;
+}
+
+.ax-trace-item:hover .ax-trace-leader,
+.ax-trace-item.is-selected .ax-trace-leader {
+  background-color: var(--ax-accent);
+}
+
+/* Sharp 0px square nodes centered precisely on the 50% spine */
+.ax-trace-node {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--line-outer);
+  border-radius: 0;
+  background-color: var(--ax-bg);
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.ax-trace-item:hover .ax-trace-node,
+.ax-trace-item.is-selected .ax-trace-node {
+  background-color: var(--ax-accent);
+  border-color: var(--ax-accent);
+}
+
+/* Blog elevated 11×11px solid square node */
+.ax-trace-item.s-blog .ax-trace-node {
+  width: 11px;
+  height: 11px;
+  background-color: var(--ax-ink);
+  border-color: var(--ax-ink);
+}
+
+.ax-trace-item.s-blog:hover .ax-trace-node,
+.ax-trace-item.s-blog.is-selected .ax-trace-node {
+  background-color: var(--ax-accent);
+  border-color: var(--ax-accent);
+}
+
+/* Alternating Editorial Wing Button (readable width capped cleanly at <= 460px) */
+.ax-trace-row {
+  grid-row: 1;
+  position: relative;
+  max-width: min(42vw, 460px);
+  width: fit-content;
+  min-height: 44px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  color: var(--ax-ink);
+  transition:
+    background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ax-thread-layout.has-side-detail .ax-trace-row {
+  max-width: min(33vw, 430px);
+}
+
+.ax-trace-item.is-left .ax-trace-row {
+  grid-column: 1;
+  justify-self: end;
+  flex-direction: row-reverse;
+  text-align: right;
+  border-right: 2px solid transparent;
+}
+
+.ax-trace-item.is-right .ax-trace-row {
+  grid-column: 3;
+  justify-self: start;
+  flex-direction: row;
+  text-align: left;
+  border-left: 2px solid transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ax-trace-row:hover {
+    background-color: var(--ax-accent-soft);
+  }
+}
+
+.ax-trace-item.is-left.is-selected .ax-trace-row {
+  border-right-color: var(--ax-accent);
+  background-color: var(--ax-accent-soft);
+}
+
+.ax-trace-item.is-right.is-selected .ax-trace-row {
+  border-left-color: var(--ax-accent);
+  background-color: var(--ax-accent-soft);
+}
+
+.ax-trace-content {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ax-trace-item.is-left .ax-trace-content {
+  align-items: flex-end;
+}
+
+.ax-trace-item.is-right .ax-trace-content {
+  align-items: flex-start;
+}
+
+.ax-trace-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-family: var(--ax-ind-cjk);
+  font-size: 13px;
+  line-height: 1.42;
+  letter-spacing: 0.01em;
+  color: var(--ax-ink-secondary);
+  transition: color 0.16s ease;
+}
+
+.ax-trace-row:hover .ax-trace-summary,
+.ax-trace-item.is-selected .ax-trace-summary {
+  color: var(--ax-ink);
+}
+
+/* Blog elevated 16px bold Chakra Petch display row */
+.ax-trace-item.s-blog .ax-trace-summary {
+  font-family: var(--ax-ind-display);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.38;
+  letter-spacing: -0.01em;
+  color: var(--ax-ink);
+}
+
+.ax-trace-thumb {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border-radius: 0;
+  border: 1px solid var(--line-inner);
+}
+
+.ax-trace-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--ax-ind-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
+  color: var(--ax-ink-muted);
+}
+
+.ax-trace-meta-dot {
+  opacity: 0.5;
+}
+
+.ax-trace-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ax-trace-source-arrow {
+  display: none;
+  color: var(--ax-accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ax-trace-item.s-blog .ax-trace-row:hover .ax-trace-source-text {
+    display: none;
+  }
+
+  .ax-trace-item.s-blog .ax-trace-row:hover .ax-trace-source-arrow {
+    display: inline;
+  }
+}
+
+/* Quiet End-Tick centered on the 50% Spine */
+.ax-thread-end {
+  position: relative;
+  height: 20px;
+}
+
+.ax-thread-end-tick {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 11px;
+  height: 1px;
+  transform: translateX(-50%);
+  background-color: var(--line-outer);
+}
+
+/* ==========================================================================
+   BODY OUTER-EDGE SINGLE-FOCUS DETAIL CARD (Shared by Thread Outer Edge & Tape #peek)
+   One visual focus per card: Title->Prose | Cover->Note | Monumental KPI->Caption
+   ========================================================================== */
+.ax-side-detail {
+  position: fixed;
+  top: 50%;
+  right: 0;
+  z-index: 34;
+  width: clamp(336px, 27vw, 420px);
+  max-height: calc(100vh - 152px);
+  overflow-y: auto;
+  transform: translate3d(0, -50%, 0);
+  border-left: 1px solid var(--line-outer);
+  border-top: 1px solid var(--line-inner);
+  border-bottom: 1px solid var(--line-inner);
+  background-color: rgba(11, 17, 25, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  padding: 22px 26px;
+  color: var(--ax-ink);
+  box-shadow: -20px 0 56px rgba(0, 0, 0, 0.56);
+}
+
+.ax-focus-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ax-focus-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ax-focus-kicker {
+  font-family: var(--ax-ind-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ax-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ax-focus-close {
+  width: 28px;
+  height: 28px;
+  margin-right: -6px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--ax-ind-mono);
+  font-size: 17px;
+  line-height: 1;
+  color: var(--ax-ink-muted);
+  cursor: pointer;
+  transition: color 0.16s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ax-focus-close:hover {
+    color: var(--ax-ink);
+  }
+}
+
+.ax-focus-title {
+  margin: 0;
+  font-family: var(--ax-ind-display);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.42;
+  letter-spacing: 0.01em;
+  color: var(--ax-ink);
+}
+
+.ax-focus-card--media .ax-focus-title {
+  font-size: 15px;
+}
+
+.ax-focus-prose,
+.ax-focus-note {
+  margin: 0;
+  font-family: var(--ax-ind-cjk);
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--ax-ink-secondary);
+}
+
+.ax-focus-note {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ax-ink-muted);
+}
+
+.ax-focus-subthread {
+  margin: 0;
+  padding-left: 14px;
+  border-left: 1px solid var(--line-outer);
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-family: var(--ax-ind-cjk);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ax-ink-muted);
+}
+
+.ax-focus-cover,
+.ax-detail-sleeve {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 1px solid var(--line-inner);
+  background-color: var(--ax-surface-raised);
+}
+
+.ax-focus-cover img,
+.ax-detail-sleeve svg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Garmin / Focus: Single monumental industrial KPI figure + 1-line caption */
+.ax-focus-kpi {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 0 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ax-focus-kpi-num {
+  font-family: var(--ax-ind-display);
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--ax-ink);
+}
+
+.ax-focus-unit {
+  font-family: var(--ax-ind-mono);
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  color: var(--ax-accent);
+  text-transform: uppercase;
+}
+
+.ax-focus-caption {
+  margin: 0;
+  font-family: var(--ax-ind-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  letter-spacing: 0.02em;
+  color: var(--ax-ink-secondary);
+}
+
+.ax-focus-action {
+  padding-top: 2px;
+}
+
+.ax-focus-read-link {
+  border: 0;
+  padding: 4px 0;
+  min-height: 28px;
+  background: transparent;
+  font-family: var(--ax-ind-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  color: var(--ax-accent);
+  cursor: pointer;
+}
+
+/* ==========================================================================
+   FLOATING FIXED CENTERED BOTTOM FOOTER (Blog · GitHub · Fediverse ONLY)
+   ========================================================================== */
+.ax-home-footer {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  margin: 0;
+  padding: 12px clamp(16px, 2.2vw, 32px) 18px;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 14px;
+  font-family: var(--ax-ind-mono);
+  font-size: 12px;
+  color: var(--ax-ink-muted);
+  opacity: 0;
+  transform: translate3d(0, 10px, 0);
+  pointer-events: none;
+  transition:
+    opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ax-home.is-hud-visible .ax-home-footer {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+/* ==========================================================================
+   CHOREOGRAPHY OVERLAY: DUAL-FACE ZERO-JUMP ORBITING SHELLS
+   ========================================================================== */
+.ax-morph-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.ax-morph-axis {
+  position: fixed;
+  left: 0;
+  top: 0;
+  height: 1px;
+  background-color: var(--ax-rule-outer);
+  transform-origin: 50% 50%;
+}
+
+.ax-morph-card {
+  position: fixed;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  color: var(--ax-ink);
+  transform-origin: 50% 50%;
+}
+
+.ax-morph-face {
+  position: absolute;
+  pointer-events: none;
+}
+
+.ax-morph-face--thread {
+  top: 50%;
+  left: 50%;
+  transform-origin: 50% 50%;
+}
+
+.ax-morph-thread-wrap {
+  display: block !important;
+  grid-template-columns: none !important;
+  width: 100%;
+  height: 100%;
+}
+
+.ax-morph-thread-wrap .ax-trace-row {
+  display: flex !important;
+  box-sizing: border-box !important;
+}
+
+.ax-morph-thread-fallback {
+  font-family: var(--ax-ind-cjk);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ax-ink-secondary);
+}
+
+.ax-morph-face--tape {
+  inset: 0 !important;
+  transform-origin: 50% 50%;
+}
+
+/* ==========================================================================
+   SECONDARY VIEW: FULL-SCREEN EX.ST/TAPE HORIZONTAL CANVAS + LIEFLAT MINIMAP
+   ========================================================================== */
+.ax-tape-pane {
+  margin-top: 4px;
+}
+
+.ax-tape-scale-bar {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tape-host {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.tape-frame {
+  position: relative;
+  width: 100%;
+  border-top: 1px solid var(--line-inner);
+  border-bottom: 1px solid var(--line-inner);
+  background-color: transparent;
+  overflow: hidden;
+}
+
+.tape-viewport {
+  position: relative;
+  width: 100%;
+  height: clamp(296px, calc(100vh - 256px), 560px);
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-y;
+  cursor: grab;
+  user-select: none;
+  scrollbar-width: none;
+}
+
+.tape-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.tape-viewport.is-dragging {
+  cursor: grabbing;
+}
+
+.tape-track {
+  position: relative;
+  height: 100%;
+}
+
+/* Top Date Ruler: dynamic collision-free thinning */
+.tape-ruler {
+  position: relative;
+  height: 26px;
+  border-bottom: 1px solid var(--line-inner);
+  background-color: transparent;
+}
+
+.tape-ruler .t {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding-left: 6px;
+  border-left: 1px solid var(--line-inner);
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--ax-ind-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--ax-ink-muted);
+  white-space: nowrap;
+}
+
+.tape-ruler .t.is-major {
+  border-left-color: var(--line-outer);
+  color: var(--ax-ink);
+}
+
+.tape-canvas-stage {
+  position: relative;
+  width: 100%;
+  height: 574px;
+}
+
+.tape-elbows {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.tape-elbow-path {
+  fill: none;
+  stroke: var(--line-inner);
+  stroke-width: 1;
+  transition: stroke 0.16s ease, stroke-width 0.16s ease;
+}
+
+.tape-elbow-path.hot {
+  stroke: var(--ax-accent);
+  stroke-width: 2;
+}
+
+#axis.tape-axis {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background-color: var(--line-outer);
+  z-index: 2;
+}
+
+#axis .w {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  transform: translateY(-50%);
+  background-color: var(--line-inner);
+  pointer-events: none;
+}
+
+#axis .p {
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: 1px solid var(--line-outer);
+  border-radius: 0;
+  background-color: var(--ax-bg);
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  z-index: 3;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+#axis .p.is-blog {
+  background-color: var(--ax-ink);
+  border-color: var(--ax-ink);
+}
+
+#axis .p.many {
+  width: 15px;
+  height: 15px;
+  font-family: var(--ax-ind-mono);
+  font-size: 9px;
+  line-height: 13px;
+  text-align: center;
+  color: var(--ax-ink);
+  background-color: var(--ax-surface);
+}
+
+#axis .p:hover,
+#axis .p.hot {
+  background-color: var(--ax-accent);
+  border-color: var(--ax-accent);
+  color: var(--ax-accent-ink);
+}
+
+.tape-cards {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.tape-cards .c {
+  position: absolute;
+  width: 210px;
+  height: 88px;
+  padding: 0;
+  border: 1px solid var(--line-inner);
+  border-radius: 0;
+  background-color: var(--ax-surface);
+  color: var(--ax-ink);
+  display: flex;
+  align-items: stretch;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+  overflow: hidden;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.tape-cards.is-compact .c {
+  width: 196px;
+  height: 72px;
+}
+
+.tape-cards.is-compact .c .c-text {
+  -webkit-line-clamp: 2;
+}
+
+.tape-cards.is-compact .c .pics {
+  width: 54px;
+}
+
+.tape-cards.is-compact .c .pics img {
+  width: 54px;
+  height: 70px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tape-cards .c:hover {
+    border-color: var(--line-outer);
+    z-index: 6;
+  }
+}
+
+.tape-cards .c.hot {
+  border-color: var(--ax-accent);
+  z-index: 7;
+}
+
+.tape-cards .c.s-blog {
+  border-color: var(--line-outer);
+  background-color: var(--ax-surface-raised);
+}
+
+.tape-cards .c.pile {
+  overflow: visible;
+  box-shadow:
+    3px 3px 0 -1px var(--ax-surface),
+    3px 3px 0 0 var(--line-outer),
+    6px 6px 0 -1px var(--ax-surface),
+    6px 6px 0 0 var(--line-outer);
+}
+
+.tape-cards .c .x-chain {
+  position: relative;
+  width: 17px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--line-inner);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.tape-cards .c .x-chain::before {
+  content: '';
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background-color: var(--line-inner);
+}
+
+.tape-cards .c .x-chain i {
+  position: relative;
+  z-index: 1;
+  width: 5px;
+  height: 5px;
+  background-color: var(--ax-accent);
+}
+
+.tape-cards .c .c-body {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow: hidden;
+}
+
+.tape-cards .c .c-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--ax-ind-mono);
+  font-size: 9.5px;
+  line-height: 13px;
+  letter-spacing: 0.04em;
+  color: var(--ax-ink-muted);
+}
+
+.tape-cards .c .c-src {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.tape-src-ico {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  opacity: 0.82;
+}
+
+.tape-cards .c .c-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tape-cards .c .c-text {
+  font-family: var(--ax-ind-mono), 'HarmonyOS Sans SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 11.5px;
+  line-height: 15.5px;
+  letter-spacing: 0.01em;
+  color: var(--ax-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tape-cards .c .pics {
+  width: 64px;
+  height: 100%;
+  flex-shrink: 0;
+  border-left: 1px solid var(--line-inner);
+  overflow: hidden;
+}
+
+.tape-cards .c .pics img {
+  width: 64px;
+  height: 86px;
+  object-fit: cover;
+  display: block;
+}
+
+/* Pure Single-Layer SVG Density Minimap (lieflat-charts single baseline + 6-step lightness ladder) */
+#map.tape-map {
+  position: relative;
+  height: 54px;
+  border-top: 0;
+  background-color: transparent;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+
+.tape-map-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.tape-map-baseline {
+  stroke: var(--line-inner);
+  stroke-width: 1;
+}
+
+.tape-map-bar {
+  shape-rendering: crispEdges;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  transition: fill 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
+}
+
+.tape-map-bar:hover {
+  opacity: 0.85;
+}
+
+.tape-map-axis-lbl {
+  font-family: var(--ax-ind-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  fill: var(--ax-ink-muted);
+  pointer-events: none;
+}
+
+.tape-map-tip {
+  position: absolute;
+  top: 4px;
+  right: 10px;
+  font-family: var(--ax-ind-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ax-ink-secondary);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.tape-map-tip.is-visible {
+  opacity: 1;
+}
+
+#map u.tape-map-window {
+  position: absolute;
+  top: 4px;
+  bottom: 16px;
+  text-decoration: none;
+  border: 1px solid var(--ax-accent);
+  background-color: transparent;
+  pointer-events: none;
+  transition:
+    left 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#map.is-scrubbing u.tape-map-window {
+  transition: none;
+}
+
+#dim.tape-dim {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  background-color: rgba(4, 6, 10, 0.62);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+#dim.tape-dim.is-open {
+  opacity: 1;
+  pointer-events: none;
+}
+
+#lead.tape-lead {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 11;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+#lead.tape-lead.is-open {
+  opacity: 1;
+}
+
+.tape-lead-path {
+  fill: none;
+  stroke: var(--ax-accent);
+  stroke-width: 2;
+}
+
+.tape-lead-dot {
+  fill: var(--ax-accent);
+}
+
+#peek.tape-peek {
+  position: absolute;
+  z-index: 12;
+  width: min(372px, calc(100% - 28px));
+  padding: 16px 18px;
+  border: 1px solid var(--line-outer);
+  border-radius: 0;
+  background-color: var(--ax-surface);
+  color: var(--ax-ink);
+  overflow-y: auto;
+}
+
+/* ==========================================================================
+   RESPONSIVE COLLAPSE (<= 820px graceful left-spine single column) & REDUCED MOTION
+   ========================================================================== */
+@media (max-width: 820px) {
+  .ax-stream-bar {
+    gap: 10px 16px;
+  }
+
+  .ax-inline-group {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+
+  .ax-thread-spine,
+  .ax-thread-end-tick {
+    left: 14px;
+    transform: none;
+  }
+
+  .ax-thread-end-tick {
+    transform: translateX(-50%);
+  }
+
+  .ax-trace-month-row,
+  .ax-trace-day-marker {
+    justify-content: flex-start;
+    padding-left: 32px;
+  }
+
+  .ax-trace-item {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+
+  .ax-trace-axis-cell {
+    grid-column: 1;
+    width: 28px;
+  }
+
+  .ax-trace-item.is-left .ax-trace-leader,
+  .ax-trace-item.is-right .ax-trace-leader {
+    left: 50%;
+    right: auto;
+    margin-left: 4px;
+    margin-right: 0;
+    width: 10px;
+  }
+
+  .ax-trace-item.is-left .ax-trace-row,
+  .ax-trace-item.is-right .ax-trace-row {
+    grid-column: 2;
+    justify-self: start;
+    flex-direction: row;
+    text-align: left;
+    max-width: 100%;
+    width: 100%;
+    border-right: 0;
+    border-left: 2px solid transparent;
+  }
+
+  .ax-trace-item.is-left.is-selected .ax-trace-row,
+  .ax-trace-item.is-right.is-selected .ax-trace-row {
+    border-right: 0;
+    border-left-color: var(--ax-accent);
+  }
+
+  .ax-trace-item.is-left .ax-trace-content,
+  .ax-trace-item.is-right .ax-trace-content {
+    align-items: flex-start;
+  }
+
+  .ax-side-detail {
+    width: min(360px, 92vw);
+    padding: 18px 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ax-brand-part,
+  .ax-backdrop-caption,
+  .ax-tab-indicator {
+    transition: none;
+  }
+}

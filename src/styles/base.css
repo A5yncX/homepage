@@ -1,0 +1,86 @@
+/* ==========================================================================
+   ASYNCX BASE STYLES — Reset, Focus Ring, Scramble Tint & Reduced Motion
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  display: block;
+  width: 100%;
+  min-width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow-x: clip;
+  font-size: 16px;
+  background-color: var(--ax-bg);
+  color: var(--ax-ink);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  display: block;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-width: 100%;
+  min-height: 100vh;
+  font-family: var(--ax-font-sans);
+  background-color: var(--ax-bg);
+  color: var(--ax-ink);
+  overflow-x: clip;
+  overflow-y: visible;
+  line-height: 1.5;
+}
+
+img,
+svg,
+canvas {
+  display: block;
+  max-width: 100%;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ax-signal);
+  outline-offset: 2px;
+}
+
+.ax-shell {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 100vh;
+}
+
+.ax-scramble-char {
+  color: var(--ax-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-scramble-hover] {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,44 @@
+/* ==========================================================================
+   ASYNCX DESIGN TOKENS — TRON Dark Realm (GMUNK Optical Glass Grid)
+   ========================================================================== */
+
+:root,
+[data-theme='tron'] {
+  color-scheme: dark;
+
+  --ax-font-sans: 'Chakra Petch', 'Helvetica Neue', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --ax-font-mono: 'Share Tech Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Motion Tokens */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-panel: 260ms;
+
+  /* TRON Surface & Rule Scale */
+  --ax-bg: #04060A;
+  --ax-surface: #0B1119;
+  --ax-surface-raised: #111B27;
+  --ax-border: #1D3244;
+  --ax-border-strong: #2C4C66;
+  --ax-rule-outer: #2C4C66;
+  --ax-rule-inner: #1D3244;
+
+  /* TRON Ink & Signal Scale (WCAG 2.1 AAA / AA audited) */
+  --ax-ink: #E8F4FA;
+  --ax-ink-secondary: #A9C0D1;
+  --ax-ink-muted: #7F9BB0;
+
+  --ax-accent: #37D0FF;
+  --ax-accent-ink: #04060A;
+  --ax-accent-soft: rgba(55, 208, 255, 0.12);
+  --ax-accent-border: rgba(55, 208, 255, 0.42);
+
+  /* CLU Energy Orange — rare <3% focus/signal accent; NEVER white text on orange */
+  --ax-signal: #FF8A2A;
+  --ax-signal-ink: #04060A;
+
+  --ax-active-bg: #37D0FF;
+  --ax-active-ink: #04060A;
+  --ax-inactive-bg: #111B27;
+  --ax-inactive-ink: #A9C0D1;
+}

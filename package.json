@@ -1,25 +1,22 @@
 {
-  "name": "nice-tat",
+  "name": "asyncx-homepage",
+  "private": true,
+  "version": "1.0.0",
   "type": "module",
-  "version": "0.0.1",
   "scripts": {
-    "dev": "astro dev",
-    "start": "astro dev",
-    "build": "astro check && astro build",
-    "preview": "astro preview",
-    "astro": "astro"
+    "dev": "vite --port 4173",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "check:contrast": "node scripts/check-wcag.mjs",
+    "check:wcag": "node scripts/check-wcag.mjs"
   },
   "dependencies": {
-    "@astrojs/check": "^0.2.1",
-    "@astrojs/tailwind": "^5.0.2",
-    "@fontsource/jetbrains-mono": "^5.0.17",
-    "astro": "^3.4.0",
-    "tailwindcss": "^3.0.24",
-    "tiny-invariant": "^1.3.3",
-    "typescript": "^5.2.2"
+    "gsap": "^3.12.7",
+    "lenis": "^1.1.20"
   },
-  "description": "Astro Site Template inspired by Casey Neistat’s ultra minimal personal site.",
-  "main": "index.js",
-  "author": "",
-  "license": "ISC"
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vite": "^6.1.1"
+  }
 }

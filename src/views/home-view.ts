@@ -1,0 +1,611 @@
+/**
+ * ASYNCX Homepage View (asyncx.top) — Iteration 11 (D31)
+ *  - Strictly TRON Dark-only, zero legacy demo routes or Console drawer
+ *  - Centered 50% vertical Thread axis with alternating Swiss rows + outer right-edge card
+ *  - Choreographed `Thread ⇄ Tape` 90° unified world rotation + dual-face zero-jump morph
+ *  - Floating dual HUD + matching deep-void edge vignettes + real external footer links
+ */
+
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { renderLeftBracketSvg, renderRightBracketSvg } from '../components/zuji-mark.ts';
+import { FluidStageController } from '../components/fluid-stage.ts';
+import { ThreadStreamController } from '../components/thread-stream.ts';
+import { TapeDeckController, type TapeScale, type TapeFilter, type TapeEntry } from '../components/tape-deck.ts';
+import { EXTERNAL_URLS } from '../components/detail-card.ts';
+import { fetchProgressiveArchiveEntries } from '../data/live-feed.ts';
+import { StreamMorphController } from '../motion/stream-morph.ts';
+
+gsap.registerPlugin(ScrollTrigger);
+
+export interface HomeViewDeps {
+  runPreloader?: boolean;
+  setScrollLocked?: (locked: boolean) => void;
+}
+
+export interface MountedView {
+  destroy: () => void;
+}
+
+export type StreamMode = 'thread' | 'tape';
+
+export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): MountedView {
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const skipParam = new URLSearchParams(window.location.search).get('skipPreloader') === '1';
+  const shouldPlayPreloader = Boolean(deps.runPreloader) && !reduceMotion && !skipParam;
+
+  container.innerHTML = `
+    <div class="ax-home">
+      <!-- Fixed Full-Viewport WebGL2 Backhouse Fluid + Liquid Texture + Beam-to-Spine Shader (z-index: 0) -->
+      <canvas class="ax-fluid-canvas" data-fluid-stage aria-hidden="true"></canvas>
+
+      <!-- Cinematic Opening Preloader (~1.2s, auto-clears & never blocks) -->
+      <div class="ax-preloader ${shouldPlayPreloader ? '' : 'is-done'}" data-preloader aria-hidden="true">
+        <div class="ax-preloader-half ax-preloader-half--top" data-pre-top></div>
+        <div class="ax-preloader-half ax-preloader-half--bottom" data-pre-bottom></div>
+        <div class="ax-preloader-hairline" data-pre-line></div>
+      </div>
+
+      <!-- Fixed Top & Bottom Deep-Void Edge Vignettes (#04060A, Page 2 Timeline only, zero pointer blocking) -->
+      <div class="ax-edge-vignette ax-edge-vignette--top" aria-hidden="true"></div>
+      <div class="ax-edge-vignette ax-edge-vignette--bottom" aria-hidden="true"></div>
+
+      <!-- ================================================================
+           PAGE 1: FRAMELESS OPEN HERO — 2D Semi-Transparent Difference [AsyncX]©
+           ================================================================ -->
+      <section class="ax-hero" id="hero-section" data-hero-root aria-label="AsyncX">
+        <div class="ax-hero-center-stage" data-hero-stage>
+          <h1 class="ax-asyncx-lockup" data-asyncx-lockup aria-label="AsyncX">
+            ${renderLeftBracketSvg('ax-bracket-svg')}
+            <span class="ax-brand-word-group">
+              <button
+                type="button"
+                class="ax-brand-part ax-brand-part--async"
+                data-backdrop="async"
+                aria-label="Async — Ryuichi Sakamoto liquid monochrome reveal"
+              >Async</button><button
+                type="button"
+                class="ax-brand-part ax-brand-part--x"
+                data-backdrop="x"
+                aria-label="X — Axion by Sakuzyo liquid cover reveal"
+              >X</button>
+            </span>
+            ${renderRightBracketSvg('ax-bracket-svg')}
+            <span class="ax-brand-copy-sup" aria-hidden="true">©</span>
+          </h1>
+          <div class="ax-backdrop-caption" data-backdrop-caption aria-live="polite">&nbsp;</div>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           PAGE 2: CENTERED ALTERNATING THREAD (DEFAULT) ⇄ CHOREOGRAPHED TAPE
+           ================================================================ -->
+      <section class="ax-stream-section" id="archive-tape" data-stream-mode="thread" aria-label="Chronological stream">
+        <div class="ax-stream-wrap">
+          <!-- Quiet Unboxed Control Row: ONLY Thread/Tape + 5 Source Filters -->
+          <div class="ax-stream-bar">
+            <div class="ax-inline-group" data-tab-group="mode" role="group" aria-label="View mode">
+              <button type="button" class="ax-inline-tab is-active" data-view-mode="thread" aria-pressed="true">Thread</button>
+              <span class="ax-quiet-sep" aria-hidden="true">/</span>
+              <button type="button" class="ax-inline-tab" data-view-mode="tape" aria-pressed="false">Tape</button>
+              <span class="ax-tab-indicator" data-tab-indicator aria-hidden="true"></span>
+            </div>
+
+            <div class="ax-inline-group" data-tab-group="filter" role="group" aria-label="Filter by source">
+              <button type="button" class="ax-inline-tab is-active" data-stream-filter="all" aria-pressed="true">All</button>
+              <button type="button" class="ax-inline-tab" data-stream-filter="music" aria-pressed="false">Music</button>
+              <button type="button" class="ax-inline-tab" data-stream-filter="blog" aria-pressed="false">Blog</button>
+              <button type="button" class="ax-inline-tab" data-stream-filter="fedi" aria-pressed="false">Fedi</button>
+              <button type="button" class="ax-inline-tab" data-stream-filter="garmin" aria-pressed="false">Garmin</button>
+              <span class="ax-tab-indicator" data-tab-indicator aria-hidden="true"></span>
+            </div>
+          </div>
+
+          <!-- Default View: Centered 50% Alternating Thread + Outer-Edge Single-Focus Card -->
+          <div class="ax-thread-host" data-thread-host></div>
+
+          <!-- Secondary View: Full-Screen Horizontal Tape + Lieflat SVG Minimap -->
+          <div class="ax-tape-pane" data-tape-pane hidden>
+            <div class="tape-host" data-tape-host></div>
+            <div class="ax-tape-scale-bar" role="group" aria-label="Tape scale">
+              <button type="button" class="ax-inline-tab is-active" data-tape-scale="days" aria-pressed="true">Days</button>
+              <span class="ax-quiet-sep" aria-hidden="true">/</span>
+              <button type="button" class="ax-inline-tab" data-tape-scale="months" aria-pressed="false">Months</button>
+              <span class="ax-quiet-sep" aria-hidden="true">/</span>
+              <button type="button" class="ax-inline-tab" data-tape-scale="years" aria-pressed="false">Years</button>
+              <span class="ax-quiet-sep" aria-hidden="true">·</span>
+              <button type="button" class="ax-inline-tab" data-tape-today>Today</button>
+            </div>
+          </div>
+
+          <!-- Minimalist Centered Bottom Footer: Blog · Now · GitHub · Fediverse -->
+          <footer class="ax-home-footer" aria-label="Site links">
+            <a href="${EXTERNAL_URLS.blog}" target="_blank" rel="noopener noreferrer" class="ax-quiet-link obys-link" data-scramble-hover>
+              <span data-scramble-target>Blog</span>
+            </a>
+            <span class="ax-quiet-sep" aria-hidden="true">·</span>
+            <a href="${EXTERNAL_URLS.now}" target="_blank" rel="noopener noreferrer" class="ax-quiet-link obys-link" data-scramble-hover>
+              <span data-scramble-target>Now</span>
+            </a>
+            <span class="ax-quiet-sep" aria-hidden="true">·</span>
+            <a href="${EXTERNAL_URLS.github}" target="_blank" rel="me noopener noreferrer" class="ax-quiet-link obys-link" data-scramble-hover>
+              <span data-scramble-target>GitHub</span>
+            </a>
+            <span class="ax-quiet-sep" aria-hidden="true">·</span>
+            <a href="${EXTERNAL_URLS.fediverse}" target="_blank" rel="me noopener noreferrer" class="ax-quiet-link obys-link" data-scramble-hover>
+              <span data-scramble-target>Fediverse</span>
+            </a>
+          </footer>
+        </div>
+      </section>
+    </div>
+  `;
+
+  // 1. Mount Full-Viewport WebGL2 Fluid + Liquid Texture + Beam-to-Spine Shader (TRON Dark-only)
+  const fluidCanvas = container.querySelector<HTMLCanvasElement>('[data-fluid-stage]')!;
+  const fluidStage = new FluidStageController(fluidCanvas, shouldPlayPreloader);
+
+  // 2. Mount Centered Alternating Thread Stream + Lazy Tape Deck + Signature Morph Engine
+  const homeEl = container.querySelector<HTMLElement>('.ax-home')!;
+  const heroRoot = container.querySelector<HTMLElement>('[data-hero-root]')!;
+  const streamSection = container.querySelector<HTMLElement>('#archive-tape')!;
+  const threadHost = container.querySelector<HTMLElement>('[data-thread-host]')!;
+  const tapePane = container.querySelector<HTMLElement>('[data-tape-pane]')!;
+  const tapeHost = container.querySelector<HTMLElement>('[data-tape-host]')!;
+
+  let currentMode: StreamMode = 'thread';
+  let currentFilter: TapeFilter = 'all';
+  let tapeDeck: TapeDeckController | null = null;
+  let hydratedEntries: TapeEntry[] | null = null;
+  const liveFeedAbort = new AbortController();
+  let cachedHeroH = Math.max(480, heroRoot.offsetHeight || window.innerHeight);
+  let cachedSpineXNorm = 0.5;
+  let hudVisible = false;
+
+  let syncSpineX = () => {};
+
+  const syncFloatingHud = () => {
+    const showHud = currentMode === 'tape' || window.scrollY >= cachedHeroH * 0.42;
+    if (showHud !== hudVisible) {
+      hudVisible = showHud;
+      homeEl.classList.toggle('is-hud-visible', showHud);
+    }
+  };
+
+  const threadStream = new ThreadStreamController(threadHost, {
+    onQuietChange: (isQuiet) => {
+      fluidStage.setQuiet(isQuiet);
+    },
+    onSpineMove: () => syncSpineX(),
+  });
+
+  const ensureTapeDeck = (): TapeDeckController => {
+    if (!tapeDeck) {
+      tapeDeck = new TapeDeckController(tapeHost);
+      if (hydratedEntries) {
+        tapeDeck.setEntries(hydratedEntries);
+      }
+      if (currentFilter !== 'all') {
+        tapeDeck.setFilter(currentFilter);
+      }
+    }
+    return tapeDeck;
+  };
+
+  // Sliding 1px active tab indicator helper for each `.ax-inline-group`
+  const syncTabIndicators = (instant = false) => {
+    container.querySelectorAll<HTMLElement>('[data-tab-group]').forEach((group) => {
+      const activeBtn = group.querySelector<HTMLElement>('.ax-inline-tab.is-active');
+      const indicator = group.querySelector<HTMLElement>('[data-tab-indicator]');
+      if (!activeBtn || !indicator) return;
+      const gRect = group.getBoundingClientRect();
+      const bRect = activeBtn.getBoundingClientRect();
+      const left = bRect.left - gRect.left;
+      const width = bRect.width;
+      if (instant || reduceMotion) {
+        indicator.style.transition = 'none';
+      } else {
+        indicator.style.transition = '';
+      }
+      indicator.style.width = `${width.toFixed(1)}px`;
+      indicator.style.transform = `translate3d(${left.toFixed(1)}px, 0, 0)`;
+      if (instant && !reduceMotion) {
+        void indicator.offsetWidth;
+        indicator.style.transition = '';
+      }
+    });
+  };
+
+  // Pixel-exact spine & hero height measurement cached on resize/layout shifts (zero scroll-frame reflow!)
+  syncSpineX = () => {
+    cachedHeroH = Math.max(480, heroRoot.offsetHeight || window.innerHeight);
+    const metrics = threadStream.getSpineMetrics(fluidCanvas);
+    cachedSpineXNorm = metrics.spineXNorm;
+    fluidStage.setSpineX(cachedSpineXNorm);
+  };
+  syncSpineX();
+  window.requestAnimationFrame(() => syncTabIndicators(true));
+
+  const streamMorph = new StreamMorphController({
+    streamSection,
+    threadHost,
+    tapePane,
+    fluidStage,
+    threadStream,
+    ensureTapeDeck,
+    getTapeDeck: () => tapeDeck,
+    onModeApplied: (mode) => {
+      streamSection.setAttribute('data-stream-mode', mode);
+      syncFloatingHud();
+    },
+    onSpineSync: () => syncSpineX(),
+  });
+
+  let resizeRefreshTimer = 0;
+  const rootResizeObserver =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+          syncSpineX();
+          syncTabIndicators(true);
+          window.clearTimeout(resizeRefreshTimer);
+          resizeRefreshTimer = window.setTimeout(() => {
+            syncSpineX();
+            syncTabIndicators(true);
+            ScrollTrigger.refresh();
+          }, 120);
+        })
+      : null;
+  rootResizeObserver?.observe(document.documentElement);
+  window.addEventListener('resize', syncSpineX, { passive: true });
+  window.addEventListener('scroll', syncFloatingHud, { passive: true });
+  syncFloatingHud();
+
+  // Optional non-blocking progressive hydration from asyncx-now-worker (silent no-op if unconfigured)
+  void fetchProgressiveArchiveEntries(liveFeedAbort.signal).then((entries) => {
+    if (!entries || liveFeedAbort.signal.aborted) return;
+    hydratedEntries = entries;
+    const applyHydrated = () => {
+      if (liveFeedAbort.signal.aborted) return;
+      if (streamMorph.isActive()) {
+        window.setTimeout(applyHydrated, 180);
+        return;
+      }
+      threadStream.setEntries(entries);
+      tapeDeck?.setEntries(entries);
+      syncSpineX();
+      ScrollTrigger.refresh();
+    };
+    applyHydrated();
+  });
+
+  // Expose safe read-only verification state & sub-pixel spine alignment check
+  (window as unknown as Record<string, unknown>).__axFluid = {
+    getState: () => fluidStage.getDebugState(),
+    getMorphActive: () => streamMorph.isActive(),
+    getMorphProgress: () => streamMorph.getProgress(),
+    getSpineAlignment: () => {
+      const m = threadStream.getSpineMetrics(fluidCanvas);
+      const beamNorm = fluidStage.getSpineX();
+      const beamScreenX = m.canvasLeft + beamNorm * m.canvasWidth;
+      return {
+        spineCenterX: Number(m.spineCenterX.toFixed(2)),
+        beamScreenX: Number(beamScreenX.toFixed(2)),
+        diffPx: Number(Math.abs(beamScreenX - m.spineCenterX).toFixed(3)),
+        spineXNorm: Number(m.spineXNorm.toFixed(5)),
+        beamNorm: Number(beamNorm.toFixed(5)),
+      };
+    },
+  };
+
+  // 4. Dual-Hover WebGL Liquid Texture Reveal Controller
+  const lockup = container.querySelector<HTMLElement>('[data-asyncx-lockup]')!;
+  const captionEl = container.querySelector<HTMLElement>('[data-backdrop-caption]')!;
+  const asyncBtn = container.querySelector<HTMLButtonElement>('[data-backdrop="async"]')!;
+  const xBtn = container.querySelector<HTMLButtonElement>('[data-backdrop="x"]')!;
+
+  let activeBackdrop: '' | 'async' | 'x' = '';
+
+  const setBackdrop = (mode: '' | 'async' | 'x') => {
+    if (activeBackdrop === mode) return;
+    activeBackdrop = mode;
+    fluidStage.setHoverMode(mode);
+    if (mode === '') {
+      heroRoot.removeAttribute('data-active-backdrop');
+      captionEl.textContent = '\u00A0';
+      return;
+    }
+    heroRoot.setAttribute('data-active-backdrop', mode);
+    captionEl.textContent =
+      mode === 'async' ? 'ASYNC // RYUICHI SAKAMOTO' : 'X // AXION — SAKUZYO';
+  };
+
+  const onAsyncEnter = () => setBackdrop('async');
+  const onXEnter = () => setBackdrop('x');
+  const onLockupLeave = () => setBackdrop('');
+  const onLockupFocusOut = (ev: FocusEvent) => {
+    const next = ev.relatedTarget as Node | null;
+    if (!next || !lockup.contains(next)) {
+      setBackdrop('');
+    }
+  };
+
+  asyncBtn.addEventListener('pointerenter', onAsyncEnter);
+  asyncBtn.addEventListener('focus', onAsyncEnter);
+  xBtn.addEventListener('pointerenter', onXEnter);
+  xBtn.addEventListener('focus', onXEnter);
+  lockup.addEventListener('pointerleave', onLockupLeave);
+  lockup.addEventListener('focusout', onLockupFocusOut);
+
+  // 5. Choreographed Thread ⇄ Tape 90° Axis Rotation + Flight Morph Switch
+  const setStreamMode = (mode: StreamMode) => {
+    if (currentMode === mode && !streamMorph.isActive()) return;
+    currentMode = mode;
+
+    container.querySelectorAll<HTMLButtonElement>('[data-view-mode]').forEach((b) => {
+      const active = b.dataset.viewMode === mode;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    syncTabIndicators(false);
+
+    streamMorph.morphTo(mode);
+  };
+
+  // Click Delegation
+  const onClick = (ev: Event) => {
+    const target = ev.target as HTMLElement | null;
+    if (!target) return;
+
+    const modeBtn = target.closest<HTMLButtonElement>('[data-view-mode]');
+    if (modeBtn) {
+      setStreamMode((modeBtn.dataset.viewMode as StreamMode) || 'thread');
+      return;
+    }
+
+    const filterBtn = target.closest<HTMLButtonElement>('[data-stream-filter]');
+    if (filterBtn) {
+      const f = (filterBtn.dataset.streamFilter as TapeFilter) || 'all';
+      if (streamMorph.isActive()) {
+        streamMorph.cancel(currentMode);
+      }
+      currentFilter = f;
+      container.querySelectorAll<HTMLButtonElement>('[data-stream-filter]').forEach((b) => {
+        const active = b === filterBtn;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      syncTabIndicators(false);
+      threadStream.setFilter(f);
+      tapeDeck?.setFilter(f);
+      return;
+    }
+
+    const scaleBtn = target.closest<HTMLButtonElement>('[data-tape-scale]');
+    if (scaleBtn) {
+      if (streamMorph.isActive()) {
+        streamMorph.cancel('tape');
+      }
+      const s = (scaleBtn.dataset.tapeScale as TapeScale) || 'days';
+      container.querySelectorAll<HTMLButtonElement>('[data-tape-scale]').forEach((b) => {
+        const active = b === scaleBtn;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      ensureTapeDeck().setScale(s);
+      return;
+    }
+
+    if (target.closest('[data-tape-today]')) {
+      ensureTapeDeck().scrollToRecent(true);
+      return;
+    }
+  };
+  container.addEventListener('click', onClick);
+
+  // 6. Cinematic Preloader (~1.2s) + Deterministic Scroll Choreography (Zero Scroll-Back Disappearance!)
+  const preloaderEl = container.querySelector<HTMLElement>('[data-preloader]')!;
+  const triggers: ScrollTrigger[] = [];
+  let gsapCtx: gsap.Context | null = null;
+  let preloaderSafetyTimer = 0;
+
+  const finishPreloader = () => {
+    preloaderEl.classList.add('is-done');
+    gsap.set(lockup, { clearProps: 'clipPath' });
+    if (window.scrollY <= 2) {
+      gsap.set(lockup, { opacity: 1, y: 0 });
+    }
+    fluidStage.setReveal(1);
+    deps.setScrollLocked?.(false);
+    syncSpineX();
+    ScrollTrigger.refresh();
+  };
+
+  if (shouldPlayPreloader) {
+    deps.setScrollLocked?.(true);
+    const preTop = container.querySelector<HTMLElement>('[data-pre-top]')!;
+    const preBottom = container.querySelector<HTMLElement>('[data-pre-bottom]')!;
+    const preLine = container.querySelector<HTMLElement>('[data-pre-line]')!;
+
+    preloaderSafetyTimer = window.setTimeout(finishPreloader, 1750);
+
+    const tl = gsap.timeline({
+      onComplete: () => {
+        window.clearTimeout(preloaderSafetyTimer);
+        finishPreloader();
+      },
+    });
+
+    gsap.set(lockup, { clipPath: 'inset(100% 0% 0% 0%)' });
+    gsap.set(preLine, { scaleX: 0, transformOrigin: '0% 50%' });
+
+    tl.to(preLine, {
+      scaleX: 1,
+      duration: 0.44,
+      ease: 'expo.inOut',
+    })
+      .call(() => fluidStage.setReveal(1))
+      .to(
+        preLine,
+        {
+          opacity: 0,
+          duration: 0.18,
+          ease: 'power2.out',
+        },
+        '>-0.06'
+      )
+      .to(
+        preTop,
+        {
+          yPercent: -102,
+          duration: 0.52,
+          ease: 'expo.inOut',
+        },
+        '<'
+      )
+      .to(
+        preBottom,
+        {
+          yPercent: 102,
+          duration: 0.52,
+          ease: 'expo.inOut',
+        },
+        '<'
+      )
+      .to(
+        lockup,
+        {
+          clipPath: 'inset(0% 0% 0% 0%)',
+          duration: 0.44,
+          ease: 'power3.out',
+          clearProps: 'clipPath',
+        },
+        '-=0.26'
+      );
+  } else {
+    fluidStage.setReveal(1);
+    deps.setScrollLocked?.(false);
+  }
+
+  let onReducedScroll: (() => void) | null = null;
+
+  if (!reduceMotion) {
+    gsapCtx = gsap.context(() => {
+      // SIGNATURE SCROLL CHOREOGRAPHY:
+      // Full-width fluid funnels straight along x = 50% into the centered 1px Thread spine (zero scroll reflow!)
+      const beamST = ScrollTrigger.create({
+        trigger: '#hero-section',
+        start: 'top top',
+        endTrigger: '#archive-tape',
+        end: 'top 38%',
+        scrub: 0.45,
+        onUpdate: (self) => {
+          fluidStage.setBeamCompression(self.progress, cachedSpineXNorm);
+          syncFloatingHud();
+        },
+        onRefresh: (self) => {
+          syncSpineX();
+          fluidStage.setBeamCompression(self.progress, cachedSpineXNorm);
+        },
+      });
+      triggers.push(beamST);
+
+      // Deterministic reversible Hero glide (fromTo opacity 1 -> 0.18, NEVER loses lockup on scroll-back!)
+      const heroGlide = gsap.fromTo(
+        '[data-asyncx-lockup]',
+        { y: 0, opacity: 1 },
+        {
+          y: -72,
+          opacity: 0.18,
+          ease: 'none',
+          immediateRender: false,
+          scrollTrigger: {
+            trigger: '#hero-section',
+            start: 'top top',
+            end: 'bottom 25%',
+            scrub: 0.35,
+            invalidateOnRefresh: true,
+          },
+        }
+      );
+      if (heroGlide.scrollTrigger) triggers.push(heroGlide.scrollTrigger);
+
+      // Symmetrical outward entrance directly off the 50% center spine + Odometer roll
+      const leftItems = container.querySelectorAll<HTMLElement>('.ax-trace-item.is-left');
+      const rightItems = container.querySelectorAll<HTMLElement>('.ax-trace-item.is-right');
+      const allItems = container.querySelectorAll<HTMLElement>('.ax-trace-item');
+      if (allItems.length > 0) {
+        const entryST = ScrollTrigger.create({
+          trigger: '[data-thread-host]',
+          start: 'top 88%',
+          once: true,
+          onEnter: () => {
+            threadStream.triggerOdometerRoll();
+            if (leftItems.length > 0) {
+              gsap.fromTo(
+                leftItems,
+                { opacity: 0, x: 14 },
+                {
+                  opacity: 1,
+                  x: 0,
+                  duration: 0.42,
+                  stagger: { amount: 0.18, ease: 'power2.out' },
+                  ease: 'power3.out',
+                  clearProps: 'opacity,transform',
+                }
+              );
+            }
+            if (rightItems.length > 0) {
+              gsap.fromTo(
+                rightItems,
+                { opacity: 0, x: -14 },
+                {
+                  opacity: 1,
+                  x: 0,
+                  duration: 0.42,
+                  stagger: { amount: 0.18, ease: 'power2.out' },
+                  ease: 'power3.out',
+                  clearProps: 'opacity,transform',
+                }
+              );
+            }
+          },
+        });
+        triggers.push(entryST);
+      }
+    }, container);
+  } else {
+    onReducedScroll = () => {
+      const p = Math.max(0, Math.min(1, window.scrollY / (cachedHeroH * 0.72)));
+      fluidStage.setBeamCompression(p, cachedSpineXNorm);
+      syncFloatingHud();
+    };
+    window.addEventListener('scroll', onReducedScroll, { passive: true });
+    onReducedScroll();
+  }
+
+  return {
+    destroy() {
+      liveFeedAbort.abort();
+      window.clearTimeout(preloaderSafetyTimer);
+      window.clearTimeout(resizeRefreshTimer);
+      rootResizeObserver?.disconnect();
+      window.removeEventListener('resize', syncSpineX);
+      window.removeEventListener('scroll', syncFloatingHud);
+      if (onReducedScroll) window.removeEventListener('scroll', onReducedScroll);
+      deps.setScrollLocked?.(false);
+      triggers.forEach((t) => t.kill());
+      gsapCtx?.revert();
+      streamMorph.destroy();
+      fluidStage.destroy();
+      threadStream.destroy();
+      tapeDeck?.destroy();
+      asyncBtn.removeEventListener('pointerenter', onAsyncEnter);
+      asyncBtn.removeEventListener('focus', onAsyncEnter);
+      xBtn.removeEventListener('pointerenter', onXEnter);
+      xBtn.removeEventListener('focus', onXEnter);
+      lockup.removeEventListener('pointerleave', onLockupLeave);
+      lockup.removeEventListener('focusout', onLockupFocusOut);
+      container.removeEventListener('click', onClick);
+    },
+  };
+}
