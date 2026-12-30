@@ -6,6 +6,7 @@
  */
 
 import gsap from 'gsap';
+import { escapeHtml } from '../components/detail-card.ts';
 
 const DIGITS_COLUMN = '<span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span>';
 
@@ -25,15 +26,29 @@ export function renderOdometerHTML(value: string): string {
     })
     .join('');
 
-  return `<span class="ax-odo" data-odometer aria-label="${value}">${inner}</span>`;
+  return `<span class="ax-odo" data-odometer aria-label="${escapeHtml(value)}">${inner}</span>`;
 }
 
 /**
- * Replaces standalone telemetry numbers inside a summary string with Odometer drums
- * (used for Garmin / Focus figures like `9,420`, `7h 38m`, `5.2 km`, `26:14`, `54 bpm`).
+ * Replaces standalone telemetry numbers inside a raw summary string with Odometer drums
+ * while HTML-escaping all surrounding text segments safely (never corrupts entities like `&#39;`).
  */
-export function enhanceTelemetryNumbersHTML(text: string): string {
-  return text.replace(/\b\d[\d.,:]*\b/g, (match) => renderOdometerHTML(match));
+export function enhanceTelemetryNumbersHTML(rawText: string): string {
+  const numRe = /\b\d[\d.,:]*\b/g;
+  let out = '';
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+  while ((m = numRe.exec(rawText)) !== null) {
+    if (m.index > lastIdx) {
+      out += escapeHtml(rawText.slice(lastIdx, m.index));
+    }
+    out += renderOdometerHTML(m[0]);
+    lastIdx = m.index + m[0].length;
+  }
+  if (lastIdx < rawText.length) {
+    out += escapeHtml(rawText.slice(lastIdx));
+  }
+  return out;
 }
 
 /**

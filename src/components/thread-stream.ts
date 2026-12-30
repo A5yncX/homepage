@@ -562,7 +562,7 @@ export class ThreadStreamController {
             const safeSummary = escapeHtml(entry.summary);
             const summaryHtml =
               entry.source === 'garmin' && useEntryDrums
-                ? enhanceTelemetryNumbersHTML(safeSummary)
+                ? enhanceTelemetryNumbersHTML(entry.summary)
                 : safeSummary;
             const timeHtml = useEntryDrums
               ? renderOdometerHTML(entry.time)
