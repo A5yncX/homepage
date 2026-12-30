@@ -1,11 +1,12 @@
 /**
- * Optional Non-Blocking Progressive Hydration Hook (`asyncx-now-worker` schemaVersion: 2)
+ * Non-Blocking Progressive Hydration Hook (`asyncx-now-worker` schemaVersion: 2)
  *
  * - Built-in 74-entry 24-month archive dataset renders instantaneously with 0 network wait.
- * - When `VITE_NOW_DATA_BASE_URL` is configured at build time, fetches `${base}/feed/latest.json`
- *   in the background, validates `schemaVersion === 2`, maps fresh Apple Music / Blog / Fedi /
- *   Garmin / Focus / NeoDB records into `TapeEntry` items, and merges them cleanly with the archive.
- * - When unconfigured, unreachable, or malformed, degrades silently with zero console errors.
+ * - Defaults to `https://now-api.asyncx.top` (`GET /api/latest.json`), overridable via
+ *   `VITE_NOW_DATA_BASE_URL` (use `'off'` to disable).
+ * - Validates `schemaVersion === 2`, maps real Apple Music / Blog / Fedi / Garmin / Focus /
+ *   NeoDB entries into `TapeEntry` items, and merges them cleanly with the built-in archive.
+ * - Degrades silently with zero console/CORS errors if unreachable or malformed.
  */
 
 import { TAPE_ENTRIES, type TapeEntry, type TapeSource } from './archive-entries.ts';
@@ -70,9 +71,25 @@ interface LatestFeedV2 {
   signals?: { recent?: NowSignal[] };
 }
 
+const DEFAULT_NOW_API_BASE = 'https://now-api.asyncx.top';
 const LANES: Array<-2 | -1 | 1 | 2> = [-1, 1, -2, 2];
 const BASE_START_MS = Date.UTC(2025, 0, 1);
 const BASE_END_MS = Date.UTC(2026, 11, 31, 23, 59);
+
+function resolveLatestEndpoint(rawBase: string): string {
+  const base = rawBase.replace(/\/+$/, '');
+  if (base.endsWith('.json')) return base;
+  if (base.endsWith('/api')) return `${base}/latest.json`;
+  try {
+    const u = new URL(base);
+    if (u.hostname === 'now-api.asyncx.top' || u.hostname.startsWith('now-api.')) {
+      return `${base}/api/latest.json`;
+    }
+  } catch {
+    // Fallback below for relative or non-standard base URLs
+  }
+  return `${base}/feed/latest.json`;
+}
 
 function safeHttpUrl(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
@@ -139,8 +156,8 @@ function mapSnapshotToEntries(snapshot: LatestFeedV2): Array<Omit<TapeEntry, 't'
     });
   }
 
-  // 2. Signals: Blog, Fedi, Focus (capped to top 20)
-  const signals = Array.isArray(snapshot.signals?.recent) ? snapshot.signals.recent.slice(0, 20) : [];
+  // 2. Signals: Blog, Fedi, Focus (include all live recent items up to 48 so both Blog & Fedi hydrate)
+  const signals = Array.isArray(snapshot.signals?.recent) ? snapshot.signals.recent.slice(0, 48) : [];
   for (const sig of signals) {
     const dt = parseIsoToLocalDateTime(sig.occurredAt);
     if (!dt || !sig.source) continue;
@@ -328,15 +345,18 @@ function mergeWithArchive(liveRaw: Array<Omit<TapeEntry, 't' | 'lane'>>): TapeEn
 }
 
 /**
- * Fetches `${VITE_NOW_DATA_BASE_URL}/feed/latest.json` without blocking initial paint.
- * Returns merged entries if live `schemaVersion: 2` data contains fresh records, else `null`.
+ * Fetches live `schemaVersion: 2` snapshot (`https://now-api.asyncx.top/api/latest.json` by default)
+ * without blocking initial paint or triggering CORS preflight requests.
+ * Returns merged entries if live data contains fresh records, else `null`.
  */
 export async function fetchProgressiveArchiveEntries(signal?: AbortSignal): Promise<TapeEntry[] | null> {
-  const rawBase = import.meta.env.VITE_NOW_DATA_BASE_URL?.trim();
-  if (!rawBase) return null;
+  const envBase = import.meta.env.VITE_NOW_DATA_BASE_URL?.trim();
+  if (envBase && (envBase.toLowerCase() === 'off' || envBase.toLowerCase() === 'none')) {
+    return null;
+  }
+  const rawBase = envBase || DEFAULT_NOW_API_BASE;
+  const endpoint = resolveLatestEndpoint(rawBase);
 
-  const base = rawBase.replace(/\/+$/, '');
-  const endpoint = `${base}/feed/latest.json`;
   const timeoutCtrl = new AbortController();
   const timeoutId = window.setTimeout(() => timeoutCtrl.abort(), 5000);
 
@@ -344,10 +364,9 @@ export async function fetchProgressiveArchiveEntries(signal?: AbortSignal): Prom
   signal?.addEventListener('abort', onParentAbort, { once: true });
 
   try {
+    // Simple CORS GET (no non-safelisted headers / no-cache preflight) -> zero OPTIONS, zero CORS errors
     const res = await fetch(endpoint, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
-      cache: 'no-cache',
       signal: timeoutCtrl.signal,
     });
     if (!res.ok) return null;

@@ -16,5 +16,5 @@ Personal web matrix hub built with Vite + TypeScript + WebGL2 + GSAP + Lenis (Ho
 - `npm run preview` — local preview of `dist/` (`:4173`)
 - `npm run check:contrast` — WCAG 2.1 contrast audit on `src/theme/tokens.css`
 
-## Optional Live Feed Hydration
-Set `VITE_NOW_DATA_BASE_URL` (for example `https://data.now.asyncx.top`) in Cloudflare Pages build environment variables to progressively hydrate `feed/latest.json` (`schemaVersion: 2`) on top of the built-in 74-entry archive. When unset or unreachable, the site serves the built-in archive silently with zero errors.
+## Live Feed Hydration
+Progressively hydrates `https://now-api.asyncx.top/api/latest.json` (`schemaVersion: 2`) by default on top of the built-in 74-entry archive. Override with `VITE_NOW_DATA_BASE_URL` (or set to `off` to disable); degrades silently with zero errors if unreachable.
