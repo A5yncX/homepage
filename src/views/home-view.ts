@@ -13,7 +13,11 @@ import { FluidStageController } from '../components/fluid-stage.ts';
 import { ThreadStreamController } from '../components/thread-stream.ts';
 import { TapeDeckController, type TapeScale, type TapeFilter, type TapeEntry } from '../components/tape-deck.ts';
 import { EXTERNAL_URLS } from '../components/detail-card.ts';
-import { fetchLiveArchiveEntries, type LiveSourceCounts } from '../data/live-feed.ts';
+import {
+  fetchLiveArchiveEntries,
+  type GroupedSourceCounts,
+  type LiveSourceCounts,
+} from '../data/live-feed.ts';
 import { StreamMorphController } from '../motion/stream-morph.ts';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -158,6 +162,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
   let tapeDeck: TapeDeckController | null = null;
   let hydratedEntries: TapeEntry[] | null = null;
   let hydratedCounts: LiveSourceCounts | null = null;
+  let hydratedGroupedCounts: GroupedSourceCounts | null = null;
   let feedState: 'loading' | 'ready' | 'error' = 'loading';
   let threadEntered = false;
   let destroyed = false;
@@ -285,6 +290,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
       feedState = 'ready';
       hydratedEntries = result.entries;
       hydratedCounts = result.counts;
+      hydratedGroupedCounts = result.groupedCounts;
 
       const applyHydrated = () => {
         if (destroyed || ctrl.signal.aborted) return;
@@ -314,6 +320,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
       state: feedState,
       total: hydratedEntries?.length ?? 0,
       counts: hydratedCounts,
+      groupedCounts: hydratedGroupedCounts,
     }),
     getSpineAlignment: () => {
       const m = threadStream.getSpineMetrics(fluidCanvas);

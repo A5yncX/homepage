@@ -23,7 +23,7 @@ import {
   enhanceTelemetryNumbersHTML,
   rollOdometers,
 } from '../motion/odometer.ts';
-import { renderSingleFocusCardHTML, escapeHtml } from './detail-card.ts';
+import { renderSingleFocusCardHTML, isGroupedEntry, escapeHtml } from './detail-card.ts';
 
 gsap.registerPlugin(Flip);
 
@@ -510,6 +510,7 @@ export class ThreadStreamController {
 
     if (!this.activeId) {
       panel.hidden = true;
+      panel.classList.remove('is-tall');
       panel.innerHTML = '';
       return;
     }
@@ -518,12 +519,14 @@ export class ThreadStreamController {
     const idx = list.findIndex((e) => e.id === this.activeId);
     if (idx === -1) {
       panel.hidden = true;
+      panel.classList.remove('is-tall');
       panel.innerHTML = '';
       return;
     }
 
     const entry = list[idx];
     panel.hidden = false;
+    panel.classList.toggle('is-tall', isGroupedEntry(entry));
     panel.innerHTML = renderSingleFocusCardHTML(entry, {
       closeAttr: 'data-side-close',
     });
@@ -634,7 +637,12 @@ export class ThreadStreamController {
                         <span class="ax-trace-source">
                           ${renderIconSvg(entry.source)}
                           <span class="ax-trace-source-text">${escapeHtml(entry.sourceLabel)}</span>
-                          ${isBlog ? '<span class="ax-trace-source-arrow" aria-hidden="true">↗</span>' : ''}
+                          ${
+                            entry.clusterCount && entry.clusterCount >= 2
+                              ? `<span class="ax-count-badge" aria-label="${entry.clusterCount} items">×${entry.clusterCount}</span>`
+                              : ''
+                          }
+                          ${isBlog && !(entry.clusterCount && entry.clusterCount >= 2) ? '<span class="ax-trace-source-arrow" aria-hidden="true">↗</span>' : ''}
                         </span>
                       </span>
                     </span>
@@ -668,7 +676,7 @@ export class ThreadStreamController {
             </div>
           </div>
         </div>
-        <aside class="ax-side-detail" data-side-detail role="dialog" aria-modal="false" aria-label="Entry detail panel" hidden></aside>
+        <aside class="ax-side-detail" data-side-detail data-lenis-prevent role="dialog" aria-modal="false" aria-label="Entry detail panel" hidden></aside>
       </div>
     `;
 

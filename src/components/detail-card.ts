@@ -1,11 +1,12 @@
 /**
  * ASYNCX Single-Focus Detail Card Renderer
- * Shared by Tape `#peek` floating card and Thread right-side outer detail panel.
+ * Shared by Tape `#peek` floating/docked card and Thread right-side outer detail panel.
+ * Supports both concise single-entry detail cards and tall scrollable daily aggregated long cards.
  * Escapes all dynamic text via `escapeHtml` before HTML interpolation and routes
- * Blog / Fediverse actions directly to real external URLs with `noopener noreferrer`.
+ * external actions directly to real URLs with `noopener noreferrer`.
  */
 
-import type { TapeEntry } from './tape-deck.ts';
+import type { DailyChildItem, DailyGarminSummary, TapeEntry } from '../data/archive-entries.ts';
 
 export const EXTERNAL_URLS = {
   blog: 'https://blog.asyncx.top',
@@ -21,6 +22,10 @@ export function escapeHtml(raw: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+export function isGroupedEntry(entry: TapeEntry): boolean {
+  return Array.isArray(entry.children) && entry.children.length >= 2;
 }
 
 function renderOfflineMonoSleeveSvg(title: string, subtitle: string): string {
@@ -43,11 +48,126 @@ function renderOfflineMonoSleeveSvg(title: string, subtitle: string): string {
   `;
 }
 
+function renderGarminDailyStrip(daily: DailyGarminSummary): string {
+  const cells: Array<{ label: string; value: string }> = [];
+  if (typeof daily.steps === 'number' && daily.steps > 0) {
+    cells.push({ label: 'STEPS', value: daily.steps.toLocaleString('en-US') });
+  }
+  if (daily.distanceKm) {
+    cells.push({ label: 'DIST', value: `${daily.distanceKm} km` });
+  }
+  if (typeof daily.activeKcal === 'number' && daily.activeKcal > 0) {
+    cells.push({ label: 'ACTIVE', value: `${daily.activeKcal} kcal` });
+  }
+  if (typeof daily.rhrBpm === 'number' && daily.rhrBpm > 0) {
+    cells.push({ label: 'RHR', value: `${daily.rhrBpm} bpm` });
+  }
+  if (cells.length === 0 && !daily.sleepText) return '';
+
+  const cellsHtml = cells
+    .map(
+      (c) => `
+      <div class="ax-long-kpi-cell">
+        <span class="ax-long-kpi-val">${escapeHtml(c.value)}</span>
+        <span class="ax-long-kpi-lbl">${escapeHtml(c.label)}</span>
+      </div>
+    `
+    )
+    .join('');
+
+  const sleepHtml = daily.sleepText
+    ? `<div class="ax-long-kpi-sub">${escapeHtml(daily.sleepText)}</div>`
+    : '';
+
+  return `
+    <div class="ax-long-garmin-strip">
+      <div class="ax-long-kpi-grid">${cellsHtml}</div>
+      ${sleepHtml}
+    </div>
+  `;
+}
+
+function renderLongListItem(item: DailyChildItem): string {
+  const thumbCls = item.kind === 'neodb' ? 'ax-long-thumb ax-long-thumb--poster' : 'ax-long-thumb';
+  const thumbHtml = item.thumb
+    ? `<img class="${thumbCls}" src="${escapeHtml(item.thumb)}" alt="" loading="lazy" />`
+    : '';
+
+  const metaParts = [item.time, item.meta].filter(Boolean).map((p) => escapeHtml(p!));
+  const metaHtml = metaParts.length > 0 ? `<span class="ax-long-item-meta">${metaParts.join(' · ')}</span>` : '';
+
+  const subtitleHtml = item.subtitle
+    ? `<p class="ax-long-item-sub">${escapeHtml(item.subtitle)}</p>`
+    : '';
+
+  const linkHtml = item.externalUrl
+    ? `<a href="${escapeHtml(item.externalUrl)}" target="_blank" rel="noopener noreferrer" class="ax-long-item-link obys-link">${escapeHtml(item.linkLabel || 'OPEN ↗')}</a>`
+    : '';
+
+  const titleInner = item.externalUrl && (item.kind === 'music' || item.kind === 'neodb')
+    ? `<a href="${escapeHtml(item.externalUrl)}" target="_blank" rel="noopener noreferrer" class="ax-long-item-title-link">${escapeHtml(item.title)}</a>`
+    : escapeHtml(item.title);
+
+  const footerRow =
+    metaHtml || linkHtml
+      ? `<div class="ax-long-item-foot">${metaHtml}${linkHtml}</div>`
+      : '';
+
+  return `
+    <article class="ax-long-item ax-long-item--${escapeHtml(item.kind)}" role="listitem" data-child-id="${escapeHtml(item.id)}">
+      ${thumbHtml}
+      <div class="ax-long-item-body">
+        <div class="ax-long-item-title">${titleInner}</div>
+        ${subtitleHtml}
+        ${footerRow}
+      </div>
+    </article>
+  `;
+}
+
+function renderTallGroupCardHTML(entry: TapeEntry, closeAttr: string): string {
+  const allChildren = entry.children ?? [];
+  const totalCount = entry.clusterCount ?? allChildren.length;
+  const headerMeta = escapeHtml(`${entry.dateLabel} · ${entry.sourceLabel} · ×${totalCount}`);
+
+  // When a Garmin day card displays the dedicated daily summary strip at top,
+  // avoid repeating the daily summary row inside the workout list below.
+  const hasGarminStrip = entry.groupKind === 'garmin' && Boolean(entry.garminDaily);
+  const visibleRows = hasGarminStrip
+    ? allChildren.filter((c) => c.kind !== 'garmin-daily')
+    : allChildren;
+  const garminStripHtml =
+    hasGarminStrip && entry.garminDaily ? renderGarminDailyStrip(entry.garminDaily) : '';
+
+  const rowsHtml = visibleRows.map(renderLongListItem).join('');
+
+  return `
+    <div class="ax-focus-card ax-focus-card--tall" data-tall-card>
+      <div class="ax-focus-tall-head">
+        <header class="ax-focus-head">
+          <span class="ax-focus-kicker">${headerMeta}</span>
+          <button type="button" class="ax-focus-close" ${closeAttr} aria-label="Close detail">×</button>
+        </header>
+        <h3 class="ax-focus-title">${escapeHtml(entry.peekTitle)}</h3>
+        ${garminStripHtml}
+      </div>
+      <div class="ax-long-list" data-lenis-prevent role="list" aria-label="${escapeHtml(entry.peekTitle)}">
+        ${rowsHtml}
+      </div>
+    </div>
+  `;
+}
+
 export function renderSingleFocusCardHTML(
   entry: TapeEntry,
   options: { closeAttr: string }
 ): string {
   const { closeAttr } = options;
+
+  // Aggregated daily card -> Tall scrollable long card ("高 height 长卡片")
+  if (isGroupedEntry(entry)) {
+    return renderTallGroupCardHTML(entry, closeAttr);
+  }
 
   const headerMeta = escapeHtml(
     entry.source === 'music'
@@ -62,7 +182,7 @@ export function renderSingleFocusCardHTML(
     </header>
   `;
 
-  // Archetype 1: Garmin / Focus -> Single monumental KPI + 1 minimalist caption line
+  // Archetype 1: Garmin / Focus -> Single monumental KPI + minimalist caption line
   if (entry.source === 'garmin') {
     const bigVal = escapeHtml(entry.metricValue || '—');
     const bigUnit = entry.metricUnit
@@ -81,7 +201,7 @@ export function renderSingleFocusCardHTML(
     `;
   }
 
-  // Archetype 2: Music -> Crisp cover artwork -> Track title + short note + optional Apple Music / NeoDB link
+  // Archetype 2: Music -> Crisp cover artwork -> Track title + short note + optional link
   if (entry.source === 'music') {
     const coverHtml = entry.thumb
       ? `<div class="ax-focus-cover"><img src="${escapeHtml(entry.thumb)}" alt="${escapeHtml(entry.peekTitle)}" /></div>`

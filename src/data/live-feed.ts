@@ -1,18 +1,24 @@
 /**
- * Pure Live Hydration Loader (`asyncx-now-worker` schemaVersion: 2)
+ * Pure Live Hydration & Same-Day `(day, source)` Aggregation Loader
+ * (`asyncx-now-worker` schemaVersion: 2)
  *
  * - Fetches 100% live data from `https://now-api.asyncx.top/api/latest.json`
  *   (overridable via `VITE_NOW_DATA_BASE_URL`).
- * - Maps ALL 5 real live streams into chronological `TapeEntry` items:
- *     1. `signals.recent` (`blog`, `fedi`, optional `focus`)
- *     2. `music.recentPlays` (Apple Music CN recent plays, deduplicated)
- *     3. `neodb.recentItems` / `neodb.recent` (books/movies/TV/games/podcasts/music)
- *     4. `garmin.recentWorkouts` (real Garmin workout sessions)
- *     5. `garmin.daily90d` / `garmin.daily` (recent active non-zero step days)
+ * - Collapses multiple same-day items of the same source into ONE compact card per `(day, source)`:
+ *     1. Apple Music (`music`): >= 2 plays on a day -> 1 card with `clusterCount`, lead cover, `children[]`
+ *     2. Garmin (`garmin`): merges a day's daily summary (`steps / km / kcal / sleep / rhr`) and any
+ *        same-day workouts/focus blocks into ONE card per day
+ *     3. NeoDB (`neodb`), Fedi (`fedi`), Blog (`blog`): >= 2 items on a day -> 1 card with `clusterCount`
+ *        and `children[]`; single-item days remain crisp single cards
  * - ZERO mock entries, ZERO seed arrays, ZERO fallback to fake articles/records.
  */
 
-import type { TapeEntry, TapeSource } from './archive-entries.ts';
+import type {
+  DailyChildItem,
+  DailyGarminSummary,
+  TapeEntry,
+  TapeSource,
+} from './archive-entries.ts';
 
 interface NowMusicPlay {
   id?: number;
@@ -53,6 +59,8 @@ interface NowGarminWorkout {
 interface NowGarminDaily {
   day?: string;
   steps?: number;
+  distanceM?: number | null;
+  activeKcal?: number | null;
   rhrBpm?: number | null;
   sleepSec?: number | null;
 }
@@ -91,9 +99,26 @@ export interface LiveSourceCounts {
   total: number;
 }
 
+export interface GroupedSourceCounts {
+  blog: number;
+  fedi: number;
+  music: number;
+  neodb: number;
+  garmin: number;
+  total: number;
+}
+
 export type LiveFeedResult =
-  | { status: 'ok'; entries: TapeEntry[]; generatedAt?: string; counts: LiveSourceCounts }
+  | {
+      status: 'ok';
+      entries: TapeEntry[];
+      generatedAt?: string;
+      counts: LiveSourceCounts;
+      groupedCounts: GroupedSourceCounts;
+    }
   | { status: 'error'; reason: string };
+
+type RawEntry = Omit<TapeEntry, 't' | 'lane'>;
 
 const DEFAULT_NOW_API_BASE = 'https://now-api.asyncx.top';
 const LANES: Array<-2 | -1 | 1 | 2> = [-1, 1, -2, 2];
@@ -162,12 +187,52 @@ function formatNeoDbRating(rating: number | null | undefined): string {
   return rating <= 5 ? `${rating}/5` : `${rating}/10`;
 }
 
-function mapSnapshotToEntries(snapshot: LatestFeedV2): {
-  entries: Array<Omit<TapeEntry, 't' | 'lane'>>;
-  counts: LiveSourceCounts;
+function formatSleepSec(sec: number | null | undefined): string {
+  if (typeof sec !== 'number' || !Number.isFinite(sec) || sec <= 0) return '';
+  const h = Math.floor(sec / 3600);
+  const m = Math.round((sec % 3600) / 60);
+  return `${h}h ${String(m).padStart(2, '0')}m sleep`;
+}
+
+function buildGarminDailySummary(d: NowGarminDaily): DailyGarminSummary {
+  const steps = typeof d.steps === 'number' && d.steps > 0 ? Math.round(d.steps) : undefined;
+  const distanceKm =
+    typeof d.distanceM === 'number' && d.distanceM > 0
+      ? (d.distanceM / 1000).toFixed(d.distanceM >= 10_000 ? 1 : 2)
+      : undefined;
+  const activeKcal =
+    typeof d.activeKcal === 'number' && d.activeKcal > 0 ? Math.round(d.activeKcal) : undefined;
+  const sleepText = formatSleepSec(d.sleepSec) || undefined;
+  const rhrBpm = typeof d.rhrBpm === 'number' && d.rhrBpm > 0 ? Math.round(d.rhrBpm) : undefined;
+  return { steps, distanceKm, activeKcal, sleepText, rhrBpm };
+}
+
+function formatGarminDailyCaption(s: DailyGarminSummary): string {
+  const parts: string[] = [];
+  if (s.distanceKm) parts.push(`${s.distanceKm} km`);
+  if (s.activeKcal) parts.push(`${s.activeKcal} kcal`);
+  if (s.sleepText) parts.push(s.sleepText);
+  if (s.rhrBpm) parts.push(`${s.rhrBpm} bpm RHR`);
+  return parts.join(' · ') || 'Garmin Daily Telemetry';
+}
+
+function computeGarminDayTime(day: string, snapshotNowMs: number): { ms: number; time: string } {
+  const [y, m, dd] = day.split('-').map(Number);
+  const eveningMs = Date.UTC(y, m - 1, dd, 13, 0, 0); // 21:00 UTC+8
+  const dayMs = Math.min(eveningMs, snapshotNowMs);
+  const dt = parseIsoToLocalDateTime(new Date(dayMs).toISOString());
+  return {
+    ms: dayMs,
+    time: dt && dt.dateLabel === day ? dt.time : '21:00',
+  };
+}
+
+function mapSnapshotToGroupedEntries(snapshot: LatestFeedV2): {
+  entries: RawEntry[];
+  rawCounts: LiveSourceCounts;
+  groupedCounts: GroupedSourceCounts;
 } {
-  const byId = new Map<string, Omit<TapeEntry, 't' | 'lane'>>();
-  const counts: LiveSourceCounts = {
+  const rawCounts: LiveSourceCounts = {
     blog: 0,
     fedi: 0,
     music: 0,
@@ -178,18 +243,44 @@ function mapSnapshotToEntries(snapshot: LatestFeedV2): {
     total: 0,
   };
 
-  const addUnique = (entry: Omit<TapeEntry, 't' | 'lane'>): boolean => {
-    if (byId.has(entry.id)) return false;
-    byId.set(entry.id, entry);
-    return true;
+  const groupedCounts: GroupedSourceCounts = {
+    blog: 0,
+    fedi: 0,
+    music: 0,
+    neodb: 0,
+    garmin: 0,
+    total: 0,
   };
 
-  // 1. Apple Music recent plays (deduplicate near-simultaneous same-track re-sync rows within 120s)
+  const snapshotNowMs =
+    typeof snapshot.generatedAt === 'string' && Number.isFinite(Date.parse(snapshot.generatedAt))
+      ? Date.parse(snapshot.generatedAt)
+      : Date.now();
+
+  const out: RawEntry[] = [];
+
+  // =========================================================================
+  // 1. APPLE MUSIC (`music.recentPlays`) — deduplicated & grouped by calendarDay
+  // =========================================================================
+  interface NormalizedPlay {
+    id: string;
+    dateLabel: string;
+    time: string;
+    ms: number;
+    title: string;
+    artist: string;
+    album: string;
+    dur: string;
+    thumb?: string;
+    externalUrl?: string;
+  }
+
+  const playsByDay = new Map<string, NormalizedPlay[]>();
   const rawPlays = Array.isArray(snapshot.music?.recentPlays) ? snapshot.music.recentPlays : [];
   const lastTrackSeenMs = new Map<string, number>();
-  let musicKept = 0;
+  const seenMusicIds = new Set<string>();
+
   for (const play of rawPlays) {
-    if (musicKept >= 32) break;
     const dt = parseIsoToLocalDateTime(play.playedAt);
     const title = (play.title || '').trim();
     const artist = (play.artist || '').trim();
@@ -202,30 +293,113 @@ function mapSnapshotToEntries(snapshot: LatestFeedV2): {
     }
     lastTrackSeenMs.set(trackKey, dt.ms);
 
-    const album = (play.album || '').trim();
-    const dur = formatDurationMs(play.durationMs);
-    const stableId = `live-music-${play.id ?? `${trackKey}-${dt.ms}`}`;
-    const added = addUnique({
-      id: stableId,
-      source: 'music',
-      sourceLabel: 'APPLE MUSIC',
+    const id = `live-music-${play.id ?? `${trackKey}-${dt.ms}`}`;
+    if (seenMusicIds.has(id)) continue;
+    seenMusicIds.add(id);
+
+    rawCounts.music++;
+    const item: NormalizedPlay = {
+      id,
       dateLabel: dt.dateLabel,
       time: dt.time,
-      timestampMs: dt.ms,
-      summary: album ? `${artist} — ${title} (${album})` : `${artist} — ${title}`,
+      ms: dt.ms,
+      title,
+      artist,
+      album: (play.album || '').trim(),
+      dur: formatDurationMs(play.durationMs),
       thumb: safeHttpUrl(play.artworkUrl),
       externalUrl: safeHttpUrl(play.appleUrl),
-      peekTitle: `${title} — ${artist}`,
-      peekBody: album ? `Apple Music · ${album}` : 'Apple Music recent playback.',
-      peekMeta: dur ? ['APPLE MUSIC', dur] : ['APPLE MUSIC', dt.dateLabel],
-    });
-    if (added) {
-      musicKept++;
-      counts.music++;
+    };
+    const list = playsByDay.get(dt.dateLabel) ?? [];
+    list.push(item);
+    playsByDay.set(dt.dateLabel, list);
+  }
+
+  for (const [day, list] of playsByDay.entries()) {
+    list.sort((a, b) => b.ms - a.ms);
+    const lead = list[0];
+    groupedCounts.music++;
+
+    if (list.length === 1) {
+      out.push({
+        id: lead.id,
+        source: 'music',
+        groupKind: 'music',
+        sourceLabel: 'APPLE MUSIC',
+        dateLabel: day,
+        time: lead.time,
+        timestampMs: lead.ms,
+        summary: lead.album ? `${lead.artist} — ${lead.title} (${lead.album})` : `${lead.artist} — ${lead.title}`,
+        thumb: lead.thumb,
+        externalUrl: lead.externalUrl,
+        peekTitle: `${lead.title} — ${lead.artist}`,
+        peekBody: lead.album ? `Apple Music · ${lead.album}` : 'Apple Music recent playback.',
+        peekMeta: lead.dur ? ['APPLE MUSIC', lead.dur] : ['APPLE MUSIC', day],
+      });
+    } else {
+      const uniqueArtists: string[] = [];
+      for (const p of list) {
+        if (!uniqueArtists.includes(p.artist)) uniqueArtists.push(p.artist);
+        if (uniqueArtists.length >= 3) break;
+      }
+      const artistTail =
+        uniqueArtists.length > 1
+          ? uniqueArtists.join(' / ')
+          : lead.artist;
+      const children: DailyChildItem[] = list.map((p) => ({
+        id: p.id,
+        kind: 'music',
+        time: p.time,
+        timestampMs: p.ms,
+        title: p.title,
+        subtitle: p.album ? `${p.artist} · ${p.album}` : p.artist,
+        meta: p.dur || undefined,
+        thumb: p.thumb,
+        externalUrl: p.externalUrl,
+        linkLabel: p.externalUrl ? 'APPLE MUSIC ↗' : undefined,
+      }));
+
+      out.push({
+        id: `live-music-day-${day}`,
+        source: 'music',
+        groupKind: 'music',
+        sourceLabel: 'APPLE MUSIC',
+        dateLabel: day,
+        time: lead.time,
+        timestampMs: lead.ms,
+        isPile: true,
+        clusterCount: list.length,
+        summary: `${lead.title} — ${artistTail}`,
+        thumb: lead.thumb ?? list.find((p) => p.thumb)?.thumb,
+        externalUrl: lead.externalUrl,
+        peekTitle: `${list.length} 首听歌记录`,
+        peekBody: `${day} · ${artistTail}`,
+        peekMeta: ['APPLE MUSIC', `${list.length} TRACKS`],
+        children,
+      });
     }
   }
 
-  // 2. Signals: Blog, Fedi, Focus
+  // =========================================================================
+  // 2. SIGNALS: Blog, Fedi, Focus — grouped by `(calendarDay, source)`
+  // =========================================================================
+  interface NormalizedSignal {
+    id: string;
+    source: 'blog' | 'fedi' | 'focus';
+    dateLabel: string;
+    time: string;
+    ms: number;
+    headline: string;
+    body: string;
+    externalUrl?: string;
+    focusMins?: number | null;
+  }
+
+  const blogByDay = new Map<string, NormalizedSignal[]>();
+  const fediByDay = new Map<string, NormalizedSignal[]>();
+  const focusByDay = new Map<string, NormalizedSignal[]>();
+  const seenSigIds = new Set<string>();
+
   const signals = Array.isArray(snapshot.signals?.recent) ? snapshot.signals.recent : [];
   for (const sig of signals) {
     const dt = parseIsoToLocalDateTime(sig.occurredAt);
@@ -237,75 +411,210 @@ function mapSnapshotToEntries(snapshot: LatestFeedV2): {
     if (sig.source === 'blog') {
       const headline = title || excerpt;
       if (!headline) continue;
-      const added = addUnique({
-        id: `live-blog-${sig.id ?? dt.ms}`,
+      const id = `live-blog-${sig.id ?? dt.ms}`;
+      if (seenSigIds.has(id)) continue;
+      seenSigIds.add(id);
+      rawCounts.blog++;
+      const list = blogByDay.get(dt.dateLabel) ?? [];
+      list.push({
+        id,
         source: 'blog',
-        sourceLabel: 'BLOG',
         dateLabel: dt.dateLabel,
         time: dt.time,
-        timestampMs: dt.ms,
-        summary: headline,
+        ms: dt.ms,
+        headline,
+        body: excerpt || headline,
         externalUrl: url,
-        peekTitle: headline,
-        peekBody: excerpt || headline,
-        peekMeta: ['BLOG', dt.dateLabel],
       });
-      if (added) counts.blog++;
+      blogByDay.set(dt.dateLabel, list);
     } else if (sig.source === 'fedi') {
       const body = excerpt || title;
       if (!body) continue;
-      const added = addUnique({
-        id: `live-fedi-${sig.id ?? dt.ms}`,
+      const id = `live-fedi-${sig.id ?? dt.ms}`;
+      if (seenSigIds.has(id)) continue;
+      seenSigIds.add(id);
+      rawCounts.fedi++;
+      const list = fediByDay.get(dt.dateLabel) ?? [];
+      list.push({
+        id,
         source: 'fedi',
-        sourceLabel: 'FEDI',
         dateLabel: dt.dateLabel,
         time: dt.time,
-        timestampMs: dt.ms,
-        summary: body,
+        ms: dt.ms,
+        headline: '@i@a-x.fyi',
+        body,
         externalUrl: url,
-        peekTitle: '@i@a-x.fyi',
-        peekBody: body,
-        peekMeta: ['FEDI', dt.dateLabel],
       });
-      if (added) counts.fedi++;
+      fediByDay.set(dt.dateLabel, list);
     } else if (sig.source === 'focus') {
       const mins =
         typeof sig.meta?.focusMinutes === 'number' && Number.isFinite(sig.meta.focusMinutes)
           ? Math.round(sig.meta.focusMinutes)
           : null;
       const modeText = title || 'iOS Focus';
-      const added = addUnique({
-        id: `live-focus-${sig.id ?? dt.ms}`,
-        source: 'garmin',
-        sourceLabel: 'FOCUS',
+      const id = `live-focus-${sig.id ?? dt.ms}`;
+      if (seenSigIds.has(id)) continue;
+      seenSigIds.add(id);
+      rawCounts.focus++;
+      const list = focusByDay.get(dt.dateLabel) ?? [];
+      list.push({
+        id,
+        source: 'focus',
         dateLabel: dt.dateLabel,
         time: dt.time,
-        timestampMs: dt.ms,
-        metricValue: mins !== null ? String(mins) : modeText,
-        metricUnit: mins !== null ? 'min' : undefined,
-        metricCaption: excerpt || `${modeText} · iOS Focus`,
-        summary: mins !== null ? `${mins} min Deep Work · ${modeText}` : `${modeText} · ${excerpt || 'iOS Focus'}`,
-        peekTitle: modeText,
-        peekBody: excerpt || `iOS Focus session (${modeText}).`,
-        peekMeta: ['FOCUS', dt.dateLabel],
+        ms: dt.ms,
+        headline: modeText,
+        body: excerpt || `iOS Focus session (${modeText}).`,
+        focusMins: mins,
       });
-      if (added) counts.focus++;
+      focusByDay.set(dt.dateLabel, list);
     }
   }
 
-  // 3. Garmin recent workouts
+  // Emit Blog cards (single or merged daily)
+  for (const [day, list] of blogByDay.entries()) {
+    list.sort((a, b) => b.ms - a.ms);
+    const lead = list[0];
+    groupedCounts.blog++;
+
+    if (list.length === 1) {
+      out.push({
+        id: lead.id,
+        source: 'blog',
+        groupKind: 'blog',
+        sourceLabel: 'BLOG',
+        dateLabel: day,
+        time: lead.time,
+        timestampMs: lead.ms,
+        summary: lead.headline,
+        externalUrl: lead.externalUrl,
+        peekTitle: lead.headline,
+        peekBody: lead.body,
+        peekMeta: ['BLOG', day],
+      });
+    } else {
+      const children: DailyChildItem[] = list.map((b) => ({
+        id: b.id,
+        kind: 'blog',
+        time: b.time,
+        timestampMs: b.ms,
+        title: b.headline,
+        subtitle: b.body !== b.headline ? b.body : undefined,
+        externalUrl: b.externalUrl,
+        linkLabel: 'READ ARTICLE →',
+      }));
+      out.push({
+        id: `live-blog-day-${day}`,
+        source: 'blog',
+        groupKind: 'blog',
+        sourceLabel: 'BLOG',
+        dateLabel: day,
+        time: lead.time,
+        timestampMs: lead.ms,
+        isPile: true,
+        clusterCount: list.length,
+        summary: lead.headline,
+        externalUrl: lead.externalUrl,
+        peekTitle: `${list.length} 篇博客日志`,
+        peekBody: lead.body,
+        peekMeta: ['BLOG', `${list.length} POSTS`],
+        children,
+      });
+    }
+  }
+
+  // Emit Fedi cards (single or merged daily)
+  for (const [day, list] of fediByDay.entries()) {
+    list.sort((a, b) => b.ms - a.ms);
+    const lead = list[0];
+    groupedCounts.fedi++;
+
+    if (list.length === 1) {
+      out.push({
+        id: lead.id,
+        source: 'fedi',
+        groupKind: 'fedi',
+        sourceLabel: 'FEDI',
+        dateLabel: day,
+        time: lead.time,
+        timestampMs: lead.ms,
+        summary: lead.body,
+        externalUrl: lead.externalUrl,
+        peekTitle: '@i@a-x.fyi',
+        peekBody: lead.body,
+        peekMeta: ['FEDI', day],
+      });
+    } else {
+      const children: DailyChildItem[] = list.map((f) => ({
+        id: f.id,
+        kind: 'fedi',
+        time: f.time,
+        timestampMs: f.ms,
+        title: f.body,
+        externalUrl: f.externalUrl,
+        linkLabel: '@i@a-x.fyi ↗',
+      }));
+      out.push({
+        id: `live-fedi-day-${day}`,
+        source: 'fedi',
+        groupKind: 'fedi',
+        sourceLabel: 'FEDI',
+        dateLabel: day,
+        time: lead.time,
+        timestampMs: lead.ms,
+        isPile: true,
+        isChain: true,
+        clusterCount: list.length,
+        summary: lead.body,
+        externalUrl: lead.externalUrl,
+        peekTitle: `${list.length} 条动态`,
+        peekBody: lead.body,
+        peekMeta: ['FEDI', `${list.length} NOTES`],
+        children,
+      });
+    }
+  }
+
+  // =========================================================================
+  // 3. GARMIN (`garmin.recentWorkouts` + `garmin.daily90d` + `focus`)
+  //    Always merge a day's daily summary and any same-day workouts into ONE card!
+  // =========================================================================
+  interface NormalizedWorkout {
+    id: string;
+    dateLabel: string;
+    time: string;
+    ms: number;
+    sport: string;
+    km: string | null;
+    durStr: string;
+    hrStr: string;
+    kcalStr: string;
+    metricValue: string;
+    metricUnit?: string;
+    parts: string;
+    summary: string;
+  }
+
+  const workoutsByDay = new Map<string, NormalizedWorkout[]>();
+  const seenWorkoutIds = new Set<string>();
   const workouts = Array.isArray(snapshot.garmin?.recentWorkouts)
     ? snapshot.garmin.recentWorkouts.slice(0, 30)
     : [];
+
   for (const w of workouts) {
     const dt = parseIsoToLocalDateTime(w.startedAt);
     if (!dt) continue;
+    const id = `live-garmin-w-${w.activityId ?? dt.ms}`;
+    if (seenWorkoutIds.has(id)) continue;
+    seenWorkoutIds.add(id);
+
+    rawCounts.garminWorkouts++;
     const km = typeof w.distanceM === 'number' && w.distanceM > 0 ? (w.distanceM / 1000).toFixed(1) : null;
     const durStr = formatDurationSec(w.durationSec);
     const hrStr = typeof w.avgHr === 'number' && w.avgHr > 0 ? `${Math.round(w.avgHr)} bpm avg` : '';
     const kcalStr = typeof w.calories === 'number' && w.calories > 0 ? `${Math.round(w.calories)} kcal` : '';
     const sport = (w.name || w.sportType || 'Workout').trim();
-    const parts = [durStr, hrStr, kcalStr, sport].filter(Boolean).join(' · ');
+    const parts = [durStr, km ? `${km} km` : '', hrStr, kcalStr].filter(Boolean).join(' · ');
 
     let metricValue = km ?? durStr;
     let metricUnit: string | undefined = km ? 'km' : undefined;
@@ -313,117 +622,354 @@ function mapSnapshotToEntries(snapshot: LatestFeedV2): {
       metricValue = String(Math.round(w.calories));
       metricUnit = 'kcal';
     }
-    if (!metricValue) {
-      metricValue = sport;
-    }
+    if (!metricValue) metricValue = sport;
 
-    const added = addUnique({
-      id: `live-garmin-w-${w.activityId ?? dt.ms}`,
-      source: 'garmin',
-      sourceLabel: 'GARMIN',
+    const summary = km
+      ? `${km} km ${sport}${durStr ? ` · ${durStr}` : ''}`
+      : `${sport}${durStr ? ` · ${durStr}` : ''}${hrStr ? ` · ${hrStr}` : ''}`;
+
+    const list = workoutsByDay.get(dt.dateLabel) ?? [];
+    list.push({
+      id,
       dateLabel: dt.dateLabel,
       time: dt.time,
-      timestampMs: dt.ms,
+      ms: dt.ms,
+      sport,
+      km,
+      durStr,
+      hrStr,
+      kcalStr,
       metricValue,
       metricUnit,
-      metricCaption: parts || sport,
-      summary: km
-        ? `${km} km ${sport}${durStr ? ` · ${durStr}` : ''}`
-        : `${sport}${durStr ? ` · ${durStr}` : ''}${hrStr ? ` · ${hrStr}` : ''}`,
-      peekTitle: `Garmin · ${sport}`,
-      peekBody: parts || sport,
-      peekMeta: ['GARMIN', dt.dateLabel],
+      parts: parts || sport,
+      summary,
     });
-    if (added) counts.garminWorkouts++;
+    workoutsByDay.set(dt.dateLabel, list);
   }
 
-  // 4. Garmin active daily summaries (top 5 most recent non-zero step days — avoids flooding with empty/old daily rows)
-  const snapshotNowMs =
-    typeof snapshot.generatedAt === 'string' && Number.isFinite(Date.parse(snapshot.generatedAt))
-      ? Date.parse(snapshot.generatedAt)
-      : Date.now();
+  // Index all valid non-zero daily rows so every workout day can attach its full daily summary,
+  // AND select top 5 most recent active daily days so recent non-workout days still appear cleanly.
   const rawDailies = Array.isArray(snapshot.garmin?.daily90d)
     ? snapshot.garmin.daily90d
     : Array.isArray(snapshot.garmin?.daily)
       ? snapshot.garmin.daily
       : [];
-  const latestDailies = [...rawDailies]
+  const validDailies = [...rawDailies]
     .filter((d) => typeof d.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.day) && typeof d.steps === 'number' && d.steps > 0)
-    .sort((a, b) => (b.day || '').localeCompare(a.day || ''))
-    .slice(0, 5);
-  for (const d of latestDailies) {
-    const day = d.day!;
-    const [y, m, dd] = day.split('-').map(Number);
-    // Anchor completed past days at 21:00 UTC+8 (13:00 UTC); clamp current day to snapshot time so it never appears in the future
-    const eveningMs = Date.UTC(y, m - 1, dd, 13, 0, 0);
-    const dayMs = Math.min(eveningMs, snapshotNowMs);
-    const dt = parseIsoToLocalDateTime(new Date(dayMs).toISOString());
-    const timeStr = dt && dt.dateLabel === day ? dt.time : '21:00';
-    const stepsFmt = d.steps!.toLocaleString('en-US');
-    const sleepH =
-      typeof d.sleepSec === 'number' && d.sleepSec > 0
-        ? `${Math.floor(d.sleepSec / 3600)}h ${String(Math.round((d.sleepSec % 3600) / 60)).padStart(2, '0')}m sleep`
-        : '';
-    const rhr = typeof d.rhrBpm === 'number' && d.rhrBpm > 0 ? `${Math.round(d.rhrBpm)} bpm RHR` : '';
-    const caption = [sleepH, rhr].filter(Boolean).join(' · ') || 'Garmin Daily Telemetry';
-    const added = addUnique({
-      id: `live-garmin-d-${day}`,
-      source: 'garmin',
-      sourceLabel: 'GARMIN',
-      dateLabel: day,
-      time: timeStr,
-      timestampMs: dayMs,
-      metricValue: stepsFmt,
-      metricUnit: 'steps',
-      metricCaption: caption,
-      summary: `${stepsFmt} steps${sleepH ? ` · ${sleepH}` : ''}${rhr ? ` · ${rhr}` : ''}`,
-      peekTitle: `Garmin Daily · ${day}`,
-      peekBody: `${stepsFmt} steps · ${caption}`,
-      peekMeta: ['GARMIN', day],
-    });
-    if (added) counts.garminDaily++;
+    .sort((a, b) => (b.day || '').localeCompare(a.day || ''));
+
+  const dailyByDay = new Map<string, NowGarminDaily>();
+  for (const d of validDailies) {
+    if (d.day && !dailyByDay.has(d.day)) {
+      dailyByDay.set(d.day, d);
+    }
   }
 
-  // 5. NeoDB recent cultural logs (books/movies/TV/games/podcasts/music)
+  const recentDailyDays = new Set(validDailies.slice(0, 5).map((d) => d.day!));
+  const garminDays = new Set<string>([
+    ...workoutsByDay.keys(),
+    ...focusByDay.keys(),
+    ...recentDailyDays,
+  ]);
+
+  for (const day of garminDays) {
+    const dayWorkouts = (workoutsByDay.get(day) ?? []).sort((a, b) => b.ms - a.ms);
+    const dayFocus = (focusByDay.get(day) ?? []).sort((a, b) => b.ms - a.ms);
+    const dayDailyRaw = dailyByDay.get(day);
+    const dailySummary = dayDailyRaw ? buildGarminDailySummary(dayDailyRaw) : undefined;
+    if (dayDailyRaw) rawCounts.garminDaily++;
+
+    const totalItems = dayWorkouts.length + dayFocus.length + (dailySummary ? 1 : 0);
+    if (totalItems === 0) continue;
+
+    groupedCounts.garmin++;
+    const dayAnchor = computeGarminDayTime(day, snapshotNowMs);
+
+    // Case A: Single daily summary only (no workouts or focus sessions on that day)
+    if (dailySummary && dayWorkouts.length === 0 && dayFocus.length === 0) {
+      const stepsFmt = (dailySummary.steps ?? 0).toLocaleString('en-US');
+      const caption = formatGarminDailyCaption(dailySummary);
+      out.push({
+        id: `live-garmin-d-${day}`,
+        source: 'garmin',
+        groupKind: 'garmin',
+        sourceLabel: 'GARMIN',
+        dateLabel: day,
+        time: dayAnchor.time,
+        timestampMs: dayAnchor.ms,
+        metricValue: stepsFmt,
+        metricUnit: 'steps',
+        metricCaption: caption,
+        summary: `${stepsFmt} steps${dailySummary.distanceKm ? ` · ${dailySummary.distanceKm} km` : ''}${dailySummary.rhrBpm ? ` · ${dailySummary.rhrBpm} bpm RHR` : ''}`,
+        peekTitle: `Garmin Daily · ${day}`,
+        peekBody: `${stepsFmt} steps · ${caption}`,
+        peekMeta: ['GARMIN', day],
+        garminDaily: dailySummary,
+      });
+      continue;
+    }
+
+    // Case B: Single workout only (no daily summary row in daily90d for that older date)
+    if (!dailySummary && dayWorkouts.length === 1 && dayFocus.length === 0) {
+      const w = dayWorkouts[0];
+      out.push({
+        id: w.id,
+        source: 'garmin',
+        groupKind: 'garmin',
+        sourceLabel: 'GARMIN',
+        dateLabel: day,
+        time: w.time,
+        timestampMs: w.ms,
+        metricValue: w.metricValue,
+        metricUnit: w.metricUnit,
+        metricCaption: `${w.parts} · ${w.sport}`,
+        summary: w.summary,
+        peekTitle: `Garmin · ${w.sport}`,
+        peekBody: w.parts,
+        peekMeta: ['GARMIN', day],
+      });
+      continue;
+    }
+
+    // Case C: Single focus session only
+    if (!dailySummary && dayWorkouts.length === 0 && dayFocus.length === 1) {
+      const f = dayFocus[0];
+      out.push({
+        id: f.id,
+        source: 'garmin',
+        groupKind: 'garmin',
+        sourceLabel: 'FOCUS',
+        dateLabel: day,
+        time: f.time,
+        timestampMs: f.ms,
+        metricValue: f.focusMins != null ? String(f.focusMins) : f.headline,
+        metricUnit: f.focusMins != null ? 'min' : undefined,
+        metricCaption: f.body,
+        summary: f.focusMins != null ? `${f.focusMins} min Deep Work · ${f.headline}` : `${f.headline} · ${f.body}`,
+        peekTitle: f.headline,
+        peekBody: f.body,
+        peekMeta: ['FOCUS', day],
+      });
+      continue;
+    }
+
+    // Case D: Merged Garmin day (daily summary + workout(s) and/or >= 2 workouts/focus blocks)
+    const children: DailyChildItem[] = [];
+    for (const w of dayWorkouts) {
+      children.push({
+        id: w.id,
+        kind: 'garmin-workout',
+        time: w.time,
+        timestampMs: w.ms,
+        title: w.km ? `${w.sport} · ${w.km} km` : w.sport,
+        subtitle: w.parts,
+        meta: w.durStr || undefined,
+      });
+    }
+    for (const f of dayFocus) {
+      children.push({
+        id: f.id,
+        kind: 'focus',
+        time: f.time,
+        timestampMs: f.ms,
+        title: f.focusMins != null ? `${f.headline} · ${f.focusMins} min` : f.headline,
+        subtitle: f.body,
+      });
+    }
+    if (dailySummary) {
+      const stepsFmt = (dailySummary.steps ?? 0).toLocaleString('en-US');
+      children.push({
+        id: `live-garmin-d-${day}`,
+        kind: 'garmin-daily',
+        time: dayAnchor.time,
+        timestampMs: dayAnchor.ms,
+        title: `每日健康 · ${stepsFmt} steps`,
+        subtitle: formatGarminDailyCaption(dailySummary),
+      });
+    }
+    children.sort((a, b) => b.timestampMs - a.timestampMs);
+
+    const leadWorkout = dayWorkouts[0];
+    const leadTs = Math.max(
+      leadWorkout ? leadWorkout.ms : 0,
+      dayFocus[0] ? dayFocus[0].ms : 0,
+      dailySummary ? dayAnchor.ms : 0
+    );
+    const leadDt = parseIsoToLocalDateTime(new Date(leadTs).toISOString());
+    const leadTime = leadWorkout?.time ?? dayFocus[0]?.time ?? leadDt?.time ?? dayAnchor.time;
+
+    const stepsTag = dailySummary?.steps ? `${dailySummary.steps.toLocaleString('en-US')} steps` : '';
+    const leadSummary = leadWorkout
+      ? [leadWorkout.summary, stepsTag].filter(Boolean).join(' · ')
+      : [stepsTag, dayFocus[0]?.headline].filter(Boolean).join(' · ');
+
+    const headerTitle =
+      dayWorkouts.length > 0 && dailySummary
+        ? `${dayWorkouts.length} 次训练 · 每日健康`
+        : dayWorkouts.length > 1
+          ? `${dayWorkouts.length} 次训练记录`
+          : `${totalItems} 条健康与专注记录`;
+
+    out.push({
+      id: `live-garmin-day-${day}`,
+      source: 'garmin',
+      groupKind: 'garmin',
+      sourceLabel: 'GARMIN',
+      dateLabel: day,
+      time: leadTime,
+      timestampMs: leadTs,
+      isPile: true,
+      clusterCount: totalItems,
+      metricValue: leadWorkout ? leadWorkout.metricValue : dailySummary?.steps?.toLocaleString('en-US'),
+      metricUnit: leadWorkout ? leadWorkout.metricUnit : dailySummary?.steps ? 'steps' : undefined,
+      metricCaption: dailySummary ? formatGarminDailyCaption(dailySummary) : leadWorkout?.parts,
+      summary: leadSummary,
+      peekTitle: headerTitle,
+      peekBody: dailySummary ? formatGarminDailyCaption(dailySummary) : leadWorkout?.parts || day,
+      peekMeta: ['GARMIN', `${totalItems} RECORDS`],
+      children,
+      garminDaily: dailySummary,
+    });
+  }
+
+  // =========================================================================
+  // 4. NEODB (`neodb.recentItems` / `neodb.recent`) — grouped by calendarDay
+  // =========================================================================
+  interface NormalizedNeoDb {
+    id: string;
+    dateLabel: string;
+    time: string;
+    ms: number;
+    category: string;
+    catUpper: string;
+    shelf: string;
+    ratingStr: string;
+    title: string;
+    body: string;
+    thumb?: string;
+    externalUrl?: string;
+  }
+
+  const neodbByDay = new Map<string, NormalizedNeoDb[]>();
+  const seenNeoDbIds = new Set<string>();
   const neodbRaw = Array.isArray(snapshot.neodb?.recentItems)
     ? snapshot.neodb.recentItems
     : Array.isArray(snapshot.neodb?.recent)
       ? snapshot.neodb.recent
       : [];
-  for (const item of neodbRaw.slice(0, 40)) {
+
+  for (const item of neodbRaw.slice(0, 60)) {
     const dt = parseIsoToLocalDateTime(item.createdTime);
     const title = (item.title || '').trim();
     if (!dt || !title) continue;
-    const source: TapeSource = item.category === 'music' ? 'music' : 'fedi';
-    const cat = (item.category || 'log').toUpperCase();
+    const id = `live-neodb-${item.uuid ?? dt.ms}`;
+    if (seenNeoDbIds.has(id)) continue;
+    seenNeoDbIds.add(id);
+
+    rawCounts.neodb++;
+    const category = (item.category || 'log').trim().toLowerCase();
+    const catUpper = category.toUpperCase();
     const shelf = (item.shelfType || '').trim().toUpperCase();
     const ratingStr = formatNeoDbRating(item.rating);
-    const ratingSuffix = ratingStr ? ` · ${ratingStr}` : '';
     const subtitleClean = (item.subtitle || '').replace(/\s+/g, ' ').trim();
-    const body = (item.comment || subtitleClean || [cat, shelf, ratingStr].filter(Boolean).join(' · ')).trim();
-    const added = addUnique({
-      id: `live-neodb-${item.uuid ?? dt.ms}`,
-      source,
-      sourceLabel: 'NEODB',
+    const body = (item.comment || subtitleClean || [catUpper, shelf, ratingStr].filter(Boolean).join(' · ')).trim();
+
+    const list = neodbByDay.get(dt.dateLabel) ?? [];
+    list.push({
+      id,
       dateLabel: dt.dateLabel,
       time: dt.time,
-      timestampMs: dt.ms,
-      summary: `${cat} · ${title}${ratingSuffix}`,
+      ms: dt.ms,
+      category,
+      catUpper,
+      shelf,
+      ratingStr,
+      title,
+      body,
       thumb: safeHttpUrl(item.coverUrl),
       externalUrl: safeHttpUrl(item.externalUrl),
-      peekTitle: title,
-      peekBody: body,
-      peekMeta: ['NEODB', [cat, shelf, ratingStr].filter(Boolean).join(' · ') || dt.dateLabel],
     });
-    if (added) counts.neodb++;
+    neodbByDay.set(dt.dateLabel, list);
   }
 
-  const entries = Array.from(byId.values());
-  counts.total = entries.length;
-  return { entries, counts };
+  for (const [day, list] of neodbByDay.entries()) {
+    list.sort((a, b) => b.ms - a.ms);
+    const lead = list[0];
+    groupedCounts.neodb++;
+
+    // Keep source filter mapping compatible with All / Music / Blog / Fedi / Garmin
+    const source: TapeSource = list.every((i) => i.category === 'music') ? 'music' : 'fedi';
+
+    if (list.length === 1) {
+      const ratingSuffix = lead.ratingStr ? ` · ${lead.ratingStr}` : '';
+      out.push({
+        id: lead.id,
+        source,
+        groupKind: 'neodb',
+        sourceLabel: 'NEODB',
+        dateLabel: day,
+        time: lead.time,
+        timestampMs: lead.ms,
+        summary: `${lead.catUpper} · ${lead.title}${ratingSuffix}`,
+        thumb: lead.thumb,
+        externalUrl: lead.externalUrl,
+        peekTitle: lead.title,
+        peekBody: lead.body,
+        peekMeta: ['NEODB', [lead.catUpper, lead.shelf, lead.ratingStr].filter(Boolean).join(' · ') || day],
+      });
+    } else {
+      const uniqueCats: string[] = [];
+      for (const n of list) {
+        if (!uniqueCats.includes(n.catUpper)) uniqueCats.push(n.catUpper);
+      }
+      const children: DailyChildItem[] = list.map((n) => ({
+        id: n.id,
+        kind: 'neodb',
+        time: n.time,
+        timestampMs: n.ms,
+        title: n.title,
+        subtitle: n.body,
+        meta: [n.catUpper, n.shelf, n.ratingStr].filter(Boolean).join(' · '),
+        thumb: n.thumb,
+        externalUrl: n.externalUrl,
+        linkLabel: n.externalUrl ? 'NEODB ↗' : undefined,
+      }));
+
+      out.push({
+        id: `live-neodb-day-${day}`,
+        source,
+        groupKind: 'neodb',
+        sourceLabel: 'NEODB',
+        dateLabel: day,
+        time: lead.time,
+        timestampMs: lead.ms,
+        isPile: true,
+        clusterCount: list.length,
+        summary: `${lead.catUpper} · ${lead.title}`,
+        thumb: lead.thumb ?? list.find((n) => n.thumb)?.thumb,
+        externalUrl: lead.externalUrl,
+        peekTitle: `${list.length} 条书影音记录`,
+        peekBody: `${day} · ${uniqueCats.join(' / ')}`,
+        peekMeta: ['NEODB', `${list.length} ITEMS`],
+        children,
+      });
+    }
+  }
+
+  rawCounts.total =
+    rawCounts.blog +
+    rawCounts.fedi +
+    rawCounts.music +
+    rawCounts.neodb +
+    rawCounts.garminWorkouts +
+    rawCounts.garminDaily +
+    rawCounts.focus;
+
+  groupedCounts.total = out.length;
+  return { entries: out, rawCounts, groupedCounts };
 }
 
-function finalizeLiveEntries(rawList: Array<Omit<TapeEntry, 't' | 'lane'>>): TapeEntry[] {
+function finalizeLiveEntries(rawList: RawEntry[]): TapeEntry[] {
   if (rawList.length === 0) return [];
 
   // Sort chronologically ascending for Tape layout & normalized `t` assignment
@@ -444,7 +990,7 @@ function finalizeLiveEntries(rawList: Array<Omit<TapeEntry, 't' | 'lane'>>): Tap
 
 /**
  * Fetches 100% live `schemaVersion: 2` snapshot from `https://now-api.asyncx.top/api/latest.json`
- * using a simple CORS GET (zero preflight, zero fallback to fake/mock entries).
+ * and groups same-day items per `(calendarDay, source)` with zero mock entries or fallbacks.
  */
 export async function fetchLiveArchiveEntries(signal?: AbortSignal): Promise<LiveFeedResult> {
   const envBase = import.meta.env.VITE_NOW_DATA_BASE_URL?.trim();
@@ -475,13 +1021,14 @@ export async function fetchLiveArchiveEntries(signal?: AbortSignal): Promise<Liv
       return { status: 'error', reason: 'Unsupported feed schema version.' };
     }
 
-    const { entries: rawEntries, counts } = mapSnapshotToEntries(json);
-    const entries = finalizeLiveEntries(rawEntries);
+    const { entries: groupedRaw, rawCounts, groupedCounts } = mapSnapshotToGroupedEntries(json);
+    const entries = finalizeLiveEntries(groupedRaw);
     return {
       status: 'ok',
       entries,
       generatedAt: json.generatedAt,
-      counts,
+      counts: rawCounts,
+      groupedCounts,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Network unavailable';

@@ -13,7 +13,7 @@
  */
 
 import gsap from 'gsap';
-import { renderSingleFocusCardHTML, escapeHtml } from './detail-card.ts';
+import { renderSingleFocusCardHTML, isGroupedEntry, escapeHtml } from './detail-card.ts';
 import {
   buildDynamicRulerTicks,
   buildDynamicMinimapMarkers,
@@ -117,7 +117,7 @@ export class TapeDeckController {
 
         <div id="dim" class="tape-dim" data-tape-dim aria-hidden="true"></div>
         <svg id="lead" class="tape-lead" data-tape-lead aria-hidden="true"></svg>
-        <div id="peek" class="tape-peek" data-tape-peek role="dialog" aria-modal="false" aria-label="Timeline entry details" hidden></div>
+        <div id="peek" class="tape-peek" data-tape-peek data-lenis-prevent role="dialog" aria-modal="false" aria-label="Timeline entry details" hidden></div>
       </div>
     `;
 
@@ -471,7 +471,11 @@ export class TapeDeckController {
             }
             <span class="c-body">
               <span class="c-meta">
-                <span class="c-src">${renderIconSvg(entry.source)}<span>${escapeHtml(entry.sourceLabel)}</span></span>
+                <span class="c-src">${renderIconSvg(entry.source)}<span>${escapeHtml(entry.sourceLabel)}</span>${
+                  entry.clusterCount && entry.clusterCount >= 2
+                    ? `<span class="ax-count-badge">×${entry.clusterCount}</span>`
+                    : ''
+                }</span>
                 <span class="c-time">${escapeHtml(entry.time)}</span>
               </span>
               <span class="c-text">${escapeHtml(entry.summary)}</span>
@@ -617,6 +621,8 @@ export class TapeDeckController {
   }
 
   private renderPeek(entry: TapeEntry): void {
+    const tall = isGroupedEntry(entry);
+    this.peekEl.classList.toggle('is-tall', tall);
     this.peekEl.innerHTML = renderSingleFocusCardHTML(entry, {
       closeAttr: 'data-peek-close',
     });
@@ -626,11 +632,23 @@ export class TapeDeckController {
     this.leadSvg.classList.add('is-open');
     this.setHotId(entry.id);
 
-    // Position #peek cleanly inside visible frame bounds (works even when F12 shrinks viewport!)
-    this.positionPeekAndLeader(entry.id);
+    if (tall) {
+      // Dock tall long card cleanly at the outer right viewport edge (matches Thread outer detail panel)
+      this.peekEl.style.left = '';
+      this.peekEl.style.top = '';
+      this.peekEl.style.maxHeight = '';
+      this.updatePeekLeader();
+    } else {
+      // Position single-entry #peek cleanly inside visible frame bounds (works even when F12 shrinks viewport!)
+      this.positionPeekAndLeader(entry.id);
+    }
   }
 
   private positionPeekAndLeader(id: string): void {
+    if (this.peekEl.classList.contains('is-tall')) {
+      this.updatePeekLeader();
+      return;
+    }
     const frameRect = this.host.querySelector('.tape-frame')!.getBoundingClientRect();
     const pinEl = this.host.querySelector<HTMLElement>(`[data-pin-id="${id}"]`);
     const cardEl = this.host.querySelector<HTMLElement>(`[data-card-id="${id}"]`);
@@ -677,7 +695,10 @@ export class TapeDeckController {
 
     const peekCenterX = peekRect.left + peekRect.width * 0.5 - frameRect.left;
     const x2 = x1 < peekCenterX ? peekRect.left - frameRect.left : peekRect.right - frameRect.left;
-    const y2 = peekRect.top + 14 - frameRect.top;
+    const rawY2 = peekRect.top + 24 - frameRect.top;
+    const y2 = this.peekEl.classList.contains('is-tall')
+      ? Math.max(14, Math.min(frameRect.height - 14, rawY2))
+      : peekRect.top + 14 - frameRect.top;
 
     const midX = Math.round((x1 + x2) * 0.5);
     this.leadSvg.setAttribute('viewBox', `0 0 ${frameRect.width} ${frameRect.height}`);
@@ -691,6 +712,10 @@ export class TapeDeckController {
     if (!this.activePeekId) return;
     this.activePeekId = null;
     this.peekEl.hidden = true;
+    this.peekEl.classList.remove('is-tall');
+    this.peekEl.style.left = '';
+    this.peekEl.style.top = '';
+    this.peekEl.style.maxHeight = '';
     this.dimEl.classList.remove('is-open');
     this.leadSvg.classList.remove('is-open');
     this.leadSvg.innerHTML = '';

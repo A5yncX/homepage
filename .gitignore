@@ -10,6 +10,7 @@ screenshots/
 screenshots-live/
 HOMEPAGE-LIVE-DEPLOY-REPORT.md
 MOCK-PURGE-REPORT.md
+DAILY-GROUPING-REPORT.md
 
 # Logs
 npm-debug.log*

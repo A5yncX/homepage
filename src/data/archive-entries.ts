@@ -5,10 +5,33 @@
  */
 
 export type TapeSource = 'music' | 'blog' | 'fedi' | 'garmin';
+export type AggregateKind = 'music' | 'blog' | 'fedi' | 'neodb' | 'garmin';
+
+export interface DailyGarminSummary {
+  steps?: number;
+  distanceKm?: string;
+  activeKcal?: number;
+  sleepText?: string;
+  rhrBpm?: number;
+}
+
+export interface DailyChildItem {
+  id: string;
+  kind: AggregateKind | 'garmin-workout' | 'garmin-daily' | 'focus';
+  time: string;
+  timestampMs: number;
+  title: string;
+  subtitle?: string;
+  meta?: string;
+  thumb?: string;
+  externalUrl?: string;
+  linkLabel?: string;
+}
 
 export interface TapeEntry {
   id: string;
   source: TapeSource;
+  groupKind?: AggregateKind;
   sourceLabel: string;
   dateLabel: string;
   time: string;
@@ -31,6 +54,10 @@ export interface TapeEntry {
   peekBody: string;
   peekMeta: string[];
   peekThread?: string[];
+  /** Individual same-day items (newest-first) when this card represents a daily merged group */
+  children?: DailyChildItem[];
+  /** Structured daily Garmin summary metrics when available for this day */
+  garminDaily?: DailyGarminSummary;
 }
 
 export interface RulerTick {
@@ -82,7 +109,6 @@ export function buildDynamicRulerTicks(entries: TapeEntry[]): RulerTick[] {
   const endY = endLocal.getUTCFullYear();
   const endM = endLocal.getUTCMonth();
 
-  // Safety bound so malformed dates can never cause an unbounded loop
   let guard = 0;
   while ((y < endY || (y === endY && m <= endM)) && guard < 120) {
     guard++;
@@ -103,7 +129,6 @@ export function buildDynamicRulerTicks(entries: TapeEntry[]): RulerTick[] {
     }
   }
 
-  // Always include the latest real timestamp anchor at the right end of the ruler
   const dd = String(endLocal.getUTCDate()).padStart(2, '0');
   const wd = DAY_SHORT[endLocal.getUTCDay()] ?? '';
   ticks.push({
