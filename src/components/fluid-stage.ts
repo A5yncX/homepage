@@ -221,7 +221,10 @@ const SCENE_UNIFORM_NAMES = [
   'uDpr',
   'uTime',
   'uReveal',
-  'uBeamCompress',
+  'uHeroAperture',
+  'uBeamEnergy',
+  'uBeamHalfLength',
+  'uBeamTraceAlpha',
   'uSpineX',
   'uQuiet',
   'uTapeFade',
@@ -243,10 +246,10 @@ const STAR_UNIFORM_NAMES = [
   'uDpr',
   'uTime',
   'uReveal',
-  'uBeamCompress',
+  'uBeamEnergy',
+  'uBeamHalfLength',
   'uSpineX',
   'uQuiet',
-  'uTapeFade',
   'uBeamAngle',
   'uMorphPulse',
   'uAxisPivot',
@@ -283,14 +286,17 @@ export class FluidStageController {
   private curSatBoost = 1;
   private targetSatBoost = 1;
 
-  // Animated state
+  // Animated 2-Phase Cinematic Aperture state
   private frozenTime: number | null = null;
   private simTime = 1.2;
   private lastNow = performance.now();
   private curReveal = 0;
   private targetReveal = 1;
-  private curBeam = 0;
-  private targetBeam = 0;
+  private curScrollProgress = 0;
+  private curHeroAperture = 1;
+  private curBeamEnergy = 0;
+  private curBeamHalfLength = 0;
+  private curBeamTraceAlpha = 0;
   private curSpineX = 0.5;
   private curQuiet = 0;
   private targetQuiet = 0;
@@ -432,15 +438,61 @@ export class FluidStageController {
     this.targetHoverX = mode === 'x' ? 1 : 0;
   }
 
-  public setBeamCompression(progress: number, spineXNorm?: number): void {
-    this.targetBeam = clamp01(progress);
+  /**
+   * 2-Phase Cinematic Aperture Choreography for vertical scroll (`progress ∈ [0..1]`):
+   *  - Phase 1 (`progress: 1.0 -> 0.54`): Horizontal Tape beam (strictly 90deg!) or Vertical Thread beam (strictly 0deg!)
+   *    symmetrically contracts inward from both edges (`uBeamHalfLength: 1 -> 0`) while tight micro-particles draw
+   *    inward and fade to 0 by `0.54`. NEVER rotates diagonally across Page 1!
+   *  - Phase 2 (`progress: 0.54 -> 0.0`): Clean dark-field aperture blooms radially outward from center into full
+   *    upright Page-1 optical dark field (`uHeroAperture: 0 -> 1`).
+   */
+  public setScrollAperture(
+    progressRaw: number,
+    mode: 'thread' | 'tape',
+    spineXNorm?: number,
+    axisPivotXNorm?: number,
+    axisPivotYNorm?: number
+  ): void {
+    const p = clamp01(progressRaw);
+    this.curScrollProgress = p;
+
     if (typeof spineXNorm === 'number' && Number.isFinite(spineXNorm)) {
       this.curSpineX = Math.max(0.02, Math.min(0.98, spineXNorm));
     }
-    if (this.reducedMotion || this.frozenTime !== null) {
-      this.curBeam = this.targetBeam;
-      if (this.frozenTime !== null) this.renderFrame();
+    if (typeof axisPivotXNorm === 'number' && Number.isFinite(axisPivotXNorm)) {
+      this.curPivotX = Math.max(0.05, Math.min(0.95, axisPivotXNorm));
     }
+    if (typeof axisPivotYNorm === 'number' && Number.isFinite(axisPivotYNorm)) {
+      this.curPivotY = Math.max(0.08, Math.min(0.92, axisPivotYNorm));
+    }
+
+    // Lock beam angle strictly to Page 2 mode (0deg Thread or 90deg Tape — NEVER diagonal on vertical scroll!)
+    this.curBeamAngle = mode === 'tape' ? Math.PI * 0.5 : 0;
+    this.curTapeFade = mode === 'tape' ? 1 : 0;
+    this.targetTapeFade = this.curTapeFade;
+    this.curMorphPulse = 0;
+
+    // Phase 1 (1.0 -> 0.54): Symmetric optical shutter contraction + particle draw-in
+    const halfLen = smoothstep(0.54, 0.96, p);
+    const beamEnergy = smoothstep(0.54, 0.88, p);
+    // Crisp 1px optical trace peeks subtly during active shutter contraction (0.54 < p < 0.97)
+    const traceAlpha = Math.sin(Math.PI * halfLen) * 0.85;
+
+    // Phase 2 (0.54 -> 0.0): Pure optical dark field radial bloom
+    const heroAperture = 1 - smoothstep(0.02, 0.54, p);
+
+    this.curBeamHalfLength = halfLen;
+    this.curBeamEnergy = beamEnergy;
+    this.curBeamTraceAlpha = traceAlpha;
+    this.curHeroAperture = heroAperture;
+
+    if (this.frozenTime !== null) {
+      this.renderFrame();
+    }
+  }
+
+  public setBeamCompression(progress: number, spineXNorm?: number): void {
+    this.setScrollAperture(progress, this.curTapeFade > 0.5 ? 'tape' : 'thread', spineXNorm);
   }
 
   public setSpineX(spineXNorm: number): void {
@@ -477,7 +529,7 @@ export class FluidStageController {
 
   /**
    * Direct frame-synchronized world-space rotation input from StreamMorphController's master clock.
-   * Zero internal lag so WebGL optical scene, 1px optical axis, tight beam particles, and DOM cards share ONE angle!
+   * Used STRICTLY for in-page Thread <-> Tape 90deg switching on Page 2!
    */
   public setWorldRotation(
     angleRad: number,
@@ -492,28 +544,10 @@ export class FluidStageController {
     const rotFrac = this.curBeamAngle / (Math.PI * 0.5);
     this.curTapeFade = rotFrac;
     this.targetTapeFade = rotFrac > 0.5 ? 1 : 0;
-  }
-
-  /**
-   * Continuous reversible scroll-driven Tape (90deg horizontal) <-> Page 1 Hero reverse-unfold!
-   * When scrolling up from Tape toward Page 1 (`progress: 1 -> 0`), smoothly counter-rotates the 1px beam
-   * and tightly-sheathed particles (`PI/2 -> 0`) while blooming seamlessly back into the full-screen Page 1
-   * optical field. Completely interruptible if the user scrolls back down mid-unfold.
-   */
-  public setTapeUnfold(progress: number, pivotXNorm = 0.5, pivotYNorm = 0.5): void {
-    const p = clamp01(progress);
-    const unfold = smoothstep(0.05, 0.94, p);
-    this.curBeam = unfold;
-    this.targetBeam = unfold;
-    this.curTapeFade = unfold;
-    this.targetTapeFade = unfold;
-    this.curBeamAngle = unfold * (Math.PI * 0.5);
-    this.curMorphPulse = Math.sin(Math.PI * unfold) * 0.68;
-    this.curPivotX = Math.max(0.05, Math.min(0.95, pivotXNorm));
-    this.curPivotY = Math.max(0.08, Math.min(0.92, pivotYNorm));
-    if (this.frozenTime !== null) {
-      this.renderFrame();
-    }
+    this.curHeroAperture = 0;
+    this.curBeamEnergy = 1;
+    this.curBeamHalfLength = 1;
+    this.curBeamTraceAlpha = 0;
   }
 
   public getDebugState(): Record<string, number | boolean | string | string[]> {
@@ -532,7 +566,11 @@ export class FluidStageController {
       dpr: Number(this.curDpr.toFixed(2)),
       simTime: Number(this.simTime.toFixed(3)),
       reveal: Number(this.curReveal.toFixed(3)),
-      beamCompress: Number(this.curBeam.toFixed(3)),
+      scrollProgress: Number(this.curScrollProgress.toFixed(3)),
+      heroAperture: Number(this.curHeroAperture.toFixed(3)),
+      beamEnergy: Number(this.curBeamEnergy.toFixed(3)),
+      beamHalfLength: Number(this.curBeamHalfLength.toFixed(3)),
+      beamCompress: Number(this.curBeamEnergy.toFixed(3)),
       tapeFade: Number(this.curTapeFade.toFixed(3)),
       spineX: Number(this.curSpineX.toFixed(4)),
       axisPivotX: Number(this.curPivotX.toFixed(4)),
@@ -741,10 +779,8 @@ export class FluidStageController {
 
       const k = 1 - Math.exp(-dt * 8.5);
       const kSlow = 1 - Math.exp(-dt * 5.6);
-      const kBeam = 1 - Math.exp(-dt * 15.0);
 
       this.curReveal += (this.targetReveal - this.curReveal) * kSlow;
-      this.curBeam += (this.targetBeam - this.curBeam) * kBeam;
       this.curQuiet += (this.targetQuiet - this.curQuiet) * kSlow;
       this.curHueSpin += (this.targetHueSpin - this.curHueSpin) * kSlow;
       this.curWarmTint += (this.targetWarmTint - this.curWarmTint) * kSlow;
@@ -793,7 +829,10 @@ export class FluidStageController {
     gl.uniform1f(u.uDpr, this.curDpr);
     gl.uniform1f(u.uTime, this.simTime);
     gl.uniform1f(u.uReveal, this.curReveal);
-    gl.uniform1f(u.uBeamCompress, this.curBeam);
+    gl.uniform1f(u.uHeroAperture, this.curHeroAperture);
+    gl.uniform1f(u.uBeamEnergy, this.curBeamEnergy);
+    gl.uniform1f(u.uBeamHalfLength, this.curBeamHalfLength);
+    gl.uniform1f(u.uBeamTraceAlpha, this.curBeamTraceAlpha);
     gl.uniform1f(u.uSpineX, this.curSpineX);
     gl.uniform1f(u.uQuiet, this.curQuiet);
     gl.uniform1f(u.uTapeFade, this.curTapeFade);
@@ -822,8 +861,8 @@ export class FluidStageController {
     const sb = this.starBundle;
     if (!gl || !sb) return;
 
-    const effectiveCompress = Math.max(this.curBeam, Math.max(this.curMorphPulse * 0.86, this.curTapeFade * 0.96));
-    if (effectiveCompress < 0.20) return;
+    const phase1 = Math.max(this.curBeamEnergy, this.curMorphPulse);
+    if (phase1 < 0.015) return;
 
     const { program, vao, uniforms: u } = sb;
     gl.enable(gl.BLEND);
@@ -836,10 +875,10 @@ export class FluidStageController {
     gl.uniform1f(u.uDpr, this.curDpr);
     gl.uniform1f(u.uTime, this.simTime);
     gl.uniform1f(u.uReveal, this.curReveal);
-    gl.uniform1f(u.uBeamCompress, this.curBeam);
+    gl.uniform1f(u.uBeamEnergy, this.curBeamEnergy);
+    gl.uniform1f(u.uBeamHalfLength, this.curBeamHalfLength);
     gl.uniform1f(u.uSpineX, this.curSpineX);
     gl.uniform1f(u.uQuiet, this.curQuiet);
-    gl.uniform1f(u.uTapeFade, this.curTapeFade);
     gl.uniform1f(u.uBeamAngle, this.curBeamAngle);
     gl.uniform1f(u.uMorphPulse, this.curMorphPulse);
     gl.uniform2f(u.uAxisPivot, this.curPivotX, this.curPivotY);
