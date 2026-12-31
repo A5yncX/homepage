@@ -147,6 +147,19 @@ function safeHttpUrl(raw: unknown): string | undefined {
   return undefined;
 }
 
+function safeMediaUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://')
+  ) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 function parseIsoToLocalDateTime(iso: unknown): { dateLabel: string; time: string; ms: number } | null {
   if (typeof iso !== 'string' || !iso.trim()) return null;
   const ms = Date.parse(iso);
@@ -307,7 +320,7 @@ function mapSnapshotToGroupedEntries(snapshot: LatestFeedV2): {
       artist,
       album: (play.album || '').trim(),
       dur: formatDurationMs(play.durationMs),
-      thumb: safeHttpUrl(play.artworkUrl),
+      thumb: safeMediaUrl(play.artworkUrl),
       externalUrl: safeHttpUrl(play.appleUrl),
     };
     const list = playsByDay.get(dt.dateLabel) ?? [];
@@ -886,7 +899,7 @@ function mapSnapshotToGroupedEntries(snapshot: LatestFeedV2): {
       ratingStr,
       title,
       body,
-      thumb: safeHttpUrl(item.coverUrl),
+      thumb: safeMediaUrl(item.coverUrl),
       externalUrl: safeHttpUrl(item.externalUrl),
     });
     neodbByDay.set(dt.dateLabel, list);
@@ -993,6 +1006,21 @@ function finalizeLiveEntries(rawList: RawEntry[]): TapeEntry[] {
  * and groups same-day items per `(calendarDay, source)` with zero mock entries or fallbacks.
  */
 export async function fetchLiveArchiveEntries(signal?: AbortSignal): Promise<LiveFeedResult> {
+  // Offline single-file preview embeds a freshly fetched real `now-api.asyncx.top` snapshot (zero mock data, zero network calls)
+  const embeddedSnapshot = (window as unknown as { __AX_OFFLINE_SNAPSHOT__?: LatestFeedV2 })
+    .__AX_OFFLINE_SNAPSHOT__;
+  if (embeddedSnapshot && embeddedSnapshot.schemaVersion === 2) {
+    const { entries: groupedRaw, rawCounts, groupedCounts } = mapSnapshotToGroupedEntries(embeddedSnapshot);
+    const entries = finalizeLiveEntries(groupedRaw);
+    return {
+      status: 'ok',
+      entries,
+      generatedAt: embeddedSnapshot.generatedAt,
+      counts: rawCounts,
+      groupedCounts,
+    };
+  }
+
   const envBase = import.meta.env.VITE_NOW_DATA_BASE_URL?.trim();
   if (envBase && (envBase.toLowerCase() === 'off' || envBase.toLowerCase() === 'none')) {
     return { status: 'error', reason: 'Live feed disabled by configuration.' };

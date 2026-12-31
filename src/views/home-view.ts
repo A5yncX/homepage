@@ -9,7 +9,10 @@
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { renderLeftBracketSvg, renderRightBracketSvg } from '../components/zuji-mark.ts';
-import { FluidStageController } from '../components/fluid-stage.ts';
+import {
+  FluidStageController,
+  type OpticalSceneId,
+} from '../components/fluid-stage.ts';
 import { ThreadStreamController } from '../components/thread-stream.ts';
 import { TapeDeckController, type TapeScale, type TapeFilter, type TapeEntry } from '../components/tape-deck.ts';
 import { EXTERNAL_URLS } from '../components/detail-card.ts';
@@ -66,12 +69,12 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
                 type="button"
                 class="ax-brand-part ax-brand-part--async"
                 data-backdrop="async"
-                aria-label="Async — Ryuichi Sakamoto liquid monochrome reveal"
+                aria-label="Async — Ryuichi Sakamoto (2017)"
               >Async</button><button
                 type="button"
                 class="ax-brand-part ax-brand-part--x"
                 data-backdrop="x"
-                aria-label="X — Axion by Sakuzyo liquid cover reveal"
+                aria-label="X — Axion / Sakuzyo"
               >X</button>
             </span>
             ${renderRightBracketSvg('ax-bracket-svg')}
@@ -152,6 +155,8 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
   // 2. Mount Centered Alternating Thread Stream + Lazy Tape Deck + Signature Morph Engine
   const homeEl = container.querySelector<HTMLElement>('.ax-home')!;
   const heroRoot = container.querySelector<HTMLElement>('[data-hero-root]')!;
+  const lockup = container.querySelector<HTMLElement>('[data-asyncx-lockup]')!;
+  const captionEl = container.querySelector<HTMLElement>('[data-backdrop-caption]')!;
   const streamSection = container.querySelector<HTMLElement>('#archive-tape')!;
   const threadHost = container.querySelector<HTMLElement>('[data-thread-host]')!;
   const tapePane = container.querySelector<HTMLElement>('[data-tape-pane]')!;
@@ -167,18 +172,132 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
   let threadEntered = false;
   let destroyed = false;
   let liveFeedAbort = new AbortController();
-  let cachedHeroH = Math.max(480, heroRoot.offsetHeight || window.innerHeight);
   let cachedSpineXNorm = 0.5;
   let hudVisible = false;
 
   let syncSpineX = () => {};
   let loadLiveFeed = () => {};
+  let lastScrollProgress = 0;
+  let cachedTapePivot = { xNorm: 0.5, yNorm: 0.5 };
+
+  const smoothstep01 = (e0: number, e1: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - e0) / Math.max(0.0001, e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
 
   const syncFloatingHud = () => {
-    const showHud = currentMode === 'tape' || window.scrollY >= cachedHeroH * 0.42;
+    // Only show Page 2 HUD & dark edge vignettes well inside Phase 1 (>= 60% scroll progress)
+    // so mid-scroll aperture (50%) and Hero (0-42%) remain 100% pure!
+    const showHud = lastScrollProgress >= 0.60;
     if (showHud !== hudVisible) {
       hudVisible = showHud;
       homeEl.classList.toggle('is-hud-visible', showHud);
+    }
+  };
+
+  const getLiveTapeAxisPivot = (): { xNorm: number; yNorm: number } => {
+    const axisRect = tapeDeck?.getAxisRect();
+    const canvasRect = fluidCanvas.getBoundingClientRect();
+    const cW = Math.max(1, canvasRect.width || window.innerWidth);
+    const cH = Math.max(1, canvasRect.height || window.innerHeight);
+    if (!axisRect || axisRect.width < 20) {
+      return { xNorm: 0.5, yNorm: 0.5 };
+    }
+    const xNorm = Math.max(0.05, Math.min(0.95, (axisRect.left + axisRect.width * 0.5 - canvasRect.left) / cW));
+    const yNorm = Math.max(0.12, Math.min(0.88, (axisRect.top + axisRect.height * 0.5 - canvasRect.top) / cH));
+    return { xNorm, yNorm };
+  };
+
+  const clearPaneInlineStyle = (el: HTMLElement) => {
+    el.style.opacity = '';
+    el.style.transform = '';
+    el.style.visibility = '';
+    el.style.pointerEvents = '';
+  };
+
+  const applyScrollChoreography = (progressRaw: number) => {
+    const progress = Math.max(0, Math.min(1, progressRaw));
+    lastScrollProgress = progress;
+    syncFloatingHud();
+
+    // =========================================================================
+    // [AsyncX] DIFFERENCE-BLEND SAFE HERO GLIDE:
+    // NEVER set transform/opacity on ancestor `.ax-hero-center-stage` (which would
+    // create an isolating CSS stacking context and break `mix-blend-mode: difference`!).
+    // Apply motion directly on `lockup` itself, and clear inline styles at rest!
+    // =========================================================================
+    const isTape = currentMode === 'tape';
+    const heroVis = isTape
+      ? 1 - smoothstep01(0.0, 0.42, progress)
+      : 1 - smoothstep01(0.0, 0.62, progress);
+
+    if (heroVis >= 0.998) {
+      lockup.style.opacity = '';
+      lockup.style.transform = '';
+      lockup.style.visibility = '';
+      lockup.style.pointerEvents = '';
+      captionEl.style.visibility = '';
+    } else if (heroVis <= 0.002) {
+      const yMax = isTape ? -14 : -64;
+      lockup.style.opacity = '0';
+      lockup.style.transform = `translate3d(0, ${yMax}px, 0)`;
+      lockup.style.visibility = 'hidden';
+      lockup.style.pointerEvents = 'none';
+      captionEl.style.visibility = 'hidden';
+    } else {
+      const yLift = (1 - heroVis) * (isTape ? -14 : -64);
+      lockup.style.opacity = heroVis.toFixed(3);
+      lockup.style.transform = `translate3d(0, ${yLift.toFixed(1)}px, 0)`;
+      lockup.style.visibility = 'visible';
+      lockup.style.pointerEvents = heroVis < 0.25 ? 'none' : '';
+      captionEl.style.visibility = heroVis < 0.25 ? 'hidden' : '';
+    }
+
+    if (streamMorph.isActive()) return;
+
+    if (isTape) {
+      // =======================================================================
+      // PATH B (P1 <-> TAPE): 2-Phase Non-Overlapping Horizontal Aperture
+      // Tape cards retire cleanly to opacity: 0 BEFORE progress crosses 0.58 ->
+      // ZERO half-clipped bottom cards and ZERO 45deg diagonal beam!
+      // =======================================================================
+      clearPaneInlineStyle(threadHost);
+      const page2Vis = smoothstep01(0.58, 0.96, progress);
+      if (page2Vis >= 0.998) {
+        clearPaneInlineStyle(tapePane);
+      } else if (page2Vis <= 0.002) {
+        tapePane.style.opacity = '0';
+        tapePane.style.visibility = 'hidden';
+        tapePane.style.pointerEvents = 'none';
+        tapePane.style.transform = 'translate3d(0, 16px, 0) scale(0.97)';
+      } else {
+        const inv = 1 - page2Vis;
+        const sc = 1 - inv * 0.03;
+        const yOff = inv * 16;
+        tapePane.style.opacity = page2Vis.toFixed(3);
+        tapePane.style.visibility = 'visible';
+        tapePane.style.pointerEvents = page2Vis < 0.25 ? 'none' : '';
+        tapePane.style.transform = `translate3d(0, ${yOff.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
+      }
+
+      if (progress >= 0.94) {
+        cachedTapePivot = getLiveTapeAxisPivot();
+      }
+      fluidStage.setScrollAperture(
+        progress,
+        'tape',
+        cachedSpineXNorm,
+        cachedTapePivot.xNorm,
+        cachedTapePivot.yNorm
+      );
+    } else {
+      // =======================================================================
+      // PATH A (P1 <-> THREAD): Signature Continuous Lateral Squeeze-to-Line
+      // Optical field compresses horizontally into live 0.000px vertical spine!
+      // =======================================================================
+      clearPaneInlineStyle(tapePane);
+      clearPaneInlineStyle(threadHost);
+      fluidStage.setScrollAperture(progress, 'thread', cachedSpineXNorm, 0.5, 0.5);
     }
   };
 
@@ -227,12 +346,15 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
     });
   };
 
-  // Pixel-exact spine & hero height measurement cached on resize/layout shifts (zero scroll-frame reflow!)
+  // Pixel-exact live spine & tape axis measurement (zero lag during detail-card shift & resize!)
   syncSpineX = () => {
-    cachedHeroH = Math.max(480, heroRoot.offsetHeight || window.innerHeight);
     const metrics = threadStream.getSpineMetrics(fluidCanvas);
     cachedSpineXNorm = metrics.spineXNorm;
     fluidStage.setSpineX(cachedSpineXNorm);
+    if (currentMode === 'tape' && !streamMorph.isActive()) {
+      const pivot = getLiveTapeAxisPivot();
+      fluidStage.setAxisPivot(pivot.xNorm, pivot.yNorm);
+    }
   };
   syncSpineX();
   window.requestAnimationFrame(() => syncTabIndicators(true));
@@ -247,7 +369,13 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
     getTapeDeck: () => tapeDeck,
     onModeApplied: (mode) => {
       streamSection.setAttribute('data-stream-mode', mode);
+      clearPaneInlineStyle(tapePane);
+      clearPaneInlineStyle(threadHost);
       syncFloatingHud();
+      if (mode === 'tape') {
+        cachedTapePivot = getLiveTapeAxisPivot();
+        fluidStage.setAxisPivot(cachedTapePivot.xNorm, cachedTapePivot.yNorm);
+      }
     },
     onSpineSync: () => syncSpineX(),
   });
@@ -311,9 +439,20 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
   };
   loadLiveFeed();
 
-  // Expose safe read-only verification state & sub-pixel spine alignment check
+  // Expose safe verification API + sub-pixel spine alignment check
   (window as unknown as Record<string, unknown>).__axFluid = {
     getState: () => fluidStage.getDebugState(),
+    setScene: (scene: OpticalSceneId, instant = false) => {
+      fluidStage.setScene(scene, instant);
+    },
+    randomizeScene: () => fluidStage.randomizeSceneAndColor(),
+    getColorSeed: () => fluidStage.getColorSeed(),
+    setFrozenTime: (t: number | null) => fluidStage.setFrozenTime(t),
+    getScrollProgress: () => Number(lastScrollProgress.toFixed(4)),
+    getScrollEndY: () => {
+      const endY = Math.max(1, Math.round(streamSection.offsetTop - window.innerHeight * 0.10));
+      return endY;
+    },
     getMorphActive: () => streamMorph.isActive(),
     getMorphProgress: () => streamMorph.getProgress(),
     getFeedStats: () => ({
@@ -336,9 +475,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
     },
   };
 
-  // 4. Dual-Hover WebGL Liquid Texture Reveal Controller
-  const lockup = container.querySelector<HTMLElement>('[data-asyncx-lockup]')!;
-  const captionEl = container.querySelector<HTMLElement>('[data-backdrop-caption]')!;
+  // 4. Dual-Hover Optical Shimmer + Caption Controller
   const asyncBtn = container.querySelector<HTMLButtonElement>('[data-backdrop="async"]')!;
   const xBtn = container.querySelector<HTMLButtonElement>('[data-backdrop="x"]')!;
 
@@ -355,7 +492,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
     }
     heroRoot.setAttribute('data-active-backdrop', mode);
     captionEl.textContent =
-      mode === 'async' ? 'ASYNC // RYUICHI SAKAMOTO' : 'X // AXION — SAKUZYO';
+      mode === 'async' ? 'ASYNC — RYUICHI SAKAMOTO (2017)' : 'X — AXION / SAKUZYO';
   };
 
   const onAsyncEnter = () => setBackdrop('async');
@@ -449,10 +586,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
 
   const finishPreloader = () => {
     preloaderEl.classList.add('is-done');
-    gsap.set(lockup, { clearProps: 'clipPath' });
-    if (window.scrollY <= 2) {
-      gsap.set(lockup, { opacity: 1, y: 0 });
-    }
+    gsap.set(lockup, { clearProps: 'clipPath,transform,opacity' });
     fluidStage.setReveal(1);
     deps.setScrollLocked?.(false);
     syncSpineX();
@@ -529,44 +663,25 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
 
   if (!reduceMotion) {
     gsapCtx = gsap.context(() => {
-      // SIGNATURE SCROLL CHOREOGRAPHY:
-      // Full-width fluid funnels straight along x = 50% into the centered 1px Thread spine (zero scroll reflow!)
+      // SIGNATURE 2-PHASE CINEMATIC APERTURE SCROLL CHOREOGRAPHY:
+      // Phase 1 (1.0 -> 0.54): Tape/Thread UI retires cleanly to opacity 0 while 1px beam contracts symmetrically
+      // Phase 2 (0.54 -> 0.0): Optical dark field blooms radially outward & [AsyncX] emerges cleanly (ZERO clash!)
       const beamST = ScrollTrigger.create({
         trigger: '#hero-section',
         start: 'top top',
         endTrigger: '#archive-tape',
-        end: 'top 38%',
-        scrub: 0.45,
+        end: 'top 10%',
+        scrub: 0.16,
         onUpdate: (self) => {
-          fluidStage.setBeamCompression(self.progress, cachedSpineXNorm);
-          syncFloatingHud();
+          applyScrollChoreography(self.progress);
         },
         onRefresh: (self) => {
           syncSpineX();
-          fluidStage.setBeamCompression(self.progress, cachedSpineXNorm);
+          applyScrollChoreography(self.progress);
         },
       });
       triggers.push(beamST);
-
-      // Deterministic reversible Hero glide (fromTo opacity 1 -> 0.18, NEVER loses lockup on scroll-back!)
-      const heroGlide = gsap.fromTo(
-        '[data-asyncx-lockup]',
-        { y: 0, opacity: 1 },
-        {
-          y: -72,
-          opacity: 0.18,
-          ease: 'none',
-          immediateRender: false,
-          scrollTrigger: {
-            trigger: '#hero-section',
-            start: 'top top',
-            end: 'bottom 25%',
-            scrub: 0.35,
-            invalidateOnRefresh: true,
-          },
-        }
-      );
-      if (heroGlide.scrollTrigger) triggers.push(heroGlide.scrollTrigger);
+      applyScrollChoreography(beamST.progress);
 
       // Symmetrical outward entrance directly off the 50% center spine + Odometer roll
       const entryST = ScrollTrigger.create({
@@ -612,9 +727,9 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
     }, container);
   } else {
     onReducedScroll = () => {
-      const p = Math.max(0, Math.min(1, window.scrollY / (cachedHeroH * 0.72)));
-      fluidStage.setBeamCompression(p, cachedSpineXNorm);
-      syncFloatingHud();
+      const endY = Math.max(1, streamSection.offsetTop - window.innerHeight * 0.10);
+      const p = Math.max(0, Math.min(1, window.scrollY / endY));
+      applyScrollChoreography(p);
     };
     window.addEventListener('scroll', onReducedScroll, { passive: true });
     onReducedScroll();

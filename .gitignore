@@ -11,6 +11,7 @@ screenshots-live/
 HOMEPAGE-LIVE-DEPLOY-REPORT.md
 MOCK-PURGE-REPORT.md
 DAILY-GROUPING-REPORT.md
+BG-CONVERGENCE-REPORT.md
 
 # Logs
 npm-debug.log*
