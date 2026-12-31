@@ -11,7 +11,6 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { renderLeftBracketSvg, renderRightBracketSvg } from '../components/zuji-mark.ts';
 import {
   FluidStageController,
-  type OpticalPaletteId,
   type OpticalSceneId,
 } from '../components/fluid-stage.ts';
 import { ThreadStreamController } from '../components/thread-stream.ts';
@@ -162,18 +161,12 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
           </button>
           <div class="ax-bg-hud-panel" data-bg-hud-panel>
             <div class="ax-bg-hud-row" role="group" aria-label="Optical scene">
-              <button type="button" class="ax-bg-chip is-active" data-bg-scene="egg" aria-pressed="true">1 光卵色散</button>
-              <button type="button" class="ax-bg-chip" data-bg-scene="eclipse" aria-pressed="false">2 暗星日蚀</button>
-              <button type="button" class="ax-bg-chip" data-bg-scene="aurora" aria-pressed="false">3 极光夜丘</button>
-              <button type="button" class="ax-bg-chip" data-bg-scene="prism" aria-pressed="false">4 棱镜丝绸</button>
-              <button type="button" class="ax-bg-chip ax-bg-chip--random" data-bg-random title="随机切换场景">随机重抽</button>
+              <button type="button" class="ax-bg-chip is-active" data-bg-scene="eclipse" aria-pressed="true">1 暗星日蚀</button>
+              <button type="button" class="ax-bg-chip" data-bg-scene="aurora" aria-pressed="false">2 极光夜丘</button>
+              <button type="button" class="ax-bg-chip" data-bg-scene="prism" aria-pressed="false">3 棱镜丝绸</button>
+              <button type="button" class="ax-bg-chip ax-bg-chip--random" data-bg-random title="随机切换场景与色相">随机换景换色</button>
             </div>
             <div class="ax-bg-hud-row ax-bg-hud-row--meta">
-              <div class="ax-bg-hud-seg" role="group" aria-label="Color convergence palette">
-                <button type="button" class="ax-bg-chip is-active" data-bg-palette="reference" aria-pressed="true">克制虹晕</button>
-                <button type="button" class="ax-bg-chip" data-bg-palette="tron" aria-pressed="false">冰蓝收束</button>
-              </div>
-              <span class="ax-bg-hud-sep" aria-hidden="true">·</span>
               <div class="ax-bg-hud-seg" role="group" aria-label="Quick preview jump">
                 <button type="button" class="ax-bg-chip" data-bg-jump="page1">P1</button>
                 <button type="button" class="ax-bg-chip" data-bg-jump="page2">P2 星辰</button>
@@ -214,12 +207,67 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
 
   let syncSpineX = () => {};
   let loadLiveFeed = () => {};
+  let lastScrollProgress = 0;
+  let cachedTapePivot = { xNorm: 0.5, yNorm: 0.5 };
+
+  const smoothstep01 = (e0: number, e1: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - e0) / Math.max(0.0001, e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
 
   const syncFloatingHud = () => {
-    const showHud = currentMode === 'tape' || window.scrollY >= cachedHeroH * 0.42;
+    // Allow Page 2 HUD + edge vignettes to fade out smoothly even when scrolling up from Tape to Page 1!
+    const showHud = window.scrollY >= cachedHeroH * 0.42;
     if (showHud !== hudVisible) {
       hudVisible = showHud;
       homeEl.classList.toggle('is-hud-visible', showHud);
+    }
+  };
+
+  const getLiveTapeAxisPivot = (): { xNorm: number; yNorm: number } => {
+    const axisRect = tapeDeck?.getAxisRect();
+    const canvasRect = fluidCanvas.getBoundingClientRect();
+    const cW = Math.max(1, canvasRect.width || window.innerWidth);
+    const cH = Math.max(1, canvasRect.height || window.innerHeight);
+    if (!axisRect || axisRect.width < 20) {
+      return { xNorm: 0.5, yNorm: 0.5 };
+    }
+    const xNorm = Math.max(0.05, Math.min(0.95, (axisRect.left + axisRect.width * 0.5 - canvasRect.left) / cW));
+    const yNorm = Math.max(0.12, Math.min(0.88, (axisRect.top + axisRect.height * 0.5 - canvasRect.top) / cH));
+    return { xNorm, yNorm };
+  };
+
+  const applyScrollChoreography = (progressRaw: number) => {
+    const progress = Math.max(0, Math.min(1, progressRaw));
+    lastScrollProgress = progress;
+    syncFloatingHud();
+
+    if (streamMorph.isActive()) return;
+
+    if (currentMode === 'tape') {
+      // Continuous reversible Tape (90deg horizontal) <-> Page 1 Hero reverse-unfold!
+      if (progress >= 0.92) {
+        cachedTapePivot = getLiveTapeAxisPivot();
+      }
+      fluidStage.setTapeUnfold(progress, cachedTapePivot.xNorm, cachedTapePivot.yNorm);
+      const tapeVis = smoothstep01(0.24, 0.90, progress);
+      if (progress >= 0.97) {
+        tapePane.style.opacity = '';
+        tapePane.style.transform = '';
+        tapePane.style.pointerEvents = '';
+      } else {
+        const ySlide = (1 - tapeVis) * 20;
+        tapePane.style.opacity = tapeVis.toFixed(3);
+        tapePane.style.transform = `translate3d(0, ${ySlide.toFixed(1)}px, 0)`;
+        tapePane.style.pointerEvents = tapeVis < 0.15 ? 'none' : '';
+      }
+    } else {
+      if (tapePane.style.opacity) {
+        tapePane.style.opacity = '';
+        tapePane.style.transform = '';
+        tapePane.style.pointerEvents = '';
+      }
+      fluidStage.setBeamCompression(progress, cachedSpineXNorm);
     }
   };
 
@@ -268,12 +316,16 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
     });
   };
 
-  // Pixel-exact spine & hero height measurement cached on resize/layout shifts (zero scroll-frame reflow!)
+  // Pixel-exact live spine & tape axis measurement (zero lag during detail-card shift & resize!)
   syncSpineX = () => {
     cachedHeroH = Math.max(480, heroRoot.offsetHeight || window.innerHeight);
     const metrics = threadStream.getSpineMetrics(fluidCanvas);
     cachedSpineXNorm = metrics.spineXNorm;
     fluidStage.setSpineX(cachedSpineXNorm);
+    if (currentMode === 'tape' && !streamMorph.isActive()) {
+      const pivot = getLiveTapeAxisPivot();
+      fluidStage.setAxisPivot(pivot.xNorm, pivot.yNorm);
+    }
   };
   syncSpineX();
   window.requestAnimationFrame(() => syncTabIndicators(true));
@@ -288,7 +340,14 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
     getTapeDeck: () => tapeDeck,
     onModeApplied: (mode) => {
       streamSection.setAttribute('data-stream-mode', mode);
+      tapePane.style.opacity = '';
+      tapePane.style.transform = '';
+      tapePane.style.pointerEvents = '';
       syncFloatingHud();
+      if (mode === 'tape') {
+        cachedTapePivot = getLiveTapeAxisPivot();
+        fluidStage.setAxisPivot(cachedTapePivot.xNorm, cachedTapePivot.yNorm);
+      }
     },
     onSpineSync: () => syncSpineX(),
   });
@@ -357,14 +416,8 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
 
   const syncBgHudButtons = () => {
     const curScene = fluidStage.getScene();
-    const curPalette = fluidStage.getPalette();
     container.querySelectorAll<HTMLButtonElement>('[data-bg-scene]').forEach((b) => {
       const active = b.dataset.bgScene === curScene;
-      b.classList.toggle('is-active', active);
-      b.setAttribute('aria-pressed', active ? 'true' : 'false');
-    });
-    container.querySelectorAll<HTMLButtonElement>('[data-bg-palette]').forEach((b) => {
-      const active = b.dataset.bgPalette === curPalette;
       b.classList.toggle('is-active', active);
       b.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
@@ -379,15 +432,13 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
       syncBgHudButtons();
     },
     randomizeScene: () => {
-      const next = fluidStage.randomizeScene();
+      const res = fluidStage.randomizeSceneAndColor();
       syncBgHudButtons();
-      return next;
+      return res;
     },
-    setPalette: (palette: OpticalPaletteId, instant = false) => {
-      fluidStage.setPalette(palette, instant);
-      syncBgHudButtons();
-    },
+    getColorSeed: () => fluidStage.getColorSeed(),
     setFrozenTime: (t: number | null) => fluidStage.setFrozenTime(t),
+    getScrollProgress: () => Number(lastScrollProgress.toFixed(4)),
     getMorphActive: () => streamMorph.isActive(),
     getMorphProgress: () => streamMorph.getProgress(),
     getFeedStats: () => ({
@@ -484,14 +535,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
     }
 
     if (target.closest('[data-bg-random]')) {
-      fluidStage.randomizeScene();
-      syncBgHudButtons();
-      return;
-    }
-
-    const bgPaletteBtn = target.closest<HTMLButtonElement>('[data-bg-palette]');
-    if (bgPaletteBtn && bgPaletteBtn.dataset.bgPalette) {
-      fluidStage.setPalette(bgPaletteBtn.dataset.bgPalette as OpticalPaletteId);
+      fluidStage.randomizeSceneAndColor();
       syncBgHudButtons();
       return;
     }
@@ -500,20 +544,17 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
     if (bgJumpBtn && bgJumpBtn.dataset.bgJump) {
       const action = bgJumpBtn.dataset.bgJump;
       if (action === 'page1') {
-        if (currentMode === 'tape') {
-          setStreamMode('thread');
-        }
+        // Smooth scroll straight to top -> in Tape mode this naturally plays the continuous 90deg -> 0deg Tape-to-Hero unfold!
         window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
       } else if (action === 'page2') {
-        const y = Math.round(streamSection.offsetTop);
+        const y = Math.round(streamSection.offsetTop + 100);
         window.scrollTo({ top: y, behavior: reduceMotion ? 'auto' : 'smooth' });
       } else if (action === 'rotate') {
         const nextMode: StreamMode = currentMode === 'thread' ? 'tape' : 'thread';
         const minStreamY = Math.round(streamSection.offsetTop);
         if (window.scrollY < minStreamY - 120) {
           window.scrollTo({ top: minStreamY, behavior: 'auto' });
-          fluidStage.setBeamCompression(1, cachedSpineXNorm);
-          syncFloatingHud();
+          applyScrollChoreography(1);
           window.requestAnimationFrame(() => setStreamMode(nextMode));
         } else {
           setStreamMode(nextMode);
@@ -657,20 +698,19 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
   if (!reduceMotion) {
     gsapCtx = gsap.context(() => {
       // SIGNATURE SCROLL CHOREOGRAPHY:
-      // Full-width fluid funnels straight along x = 50% into the centered 1px Thread spine (zero scroll reflow!)
+      // Continuous reversible scroll lock: Hero <-> Thread 1px spine AND Tape (90deg) <-> Hero reverse-unfold!
       const beamST = ScrollTrigger.create({
         trigger: '#hero-section',
         start: 'top top',
         endTrigger: '#archive-tape',
         end: 'top 38%',
-        scrub: 0.45,
+        scrub: 0.25,
         onUpdate: (self) => {
-          fluidStage.setBeamCompression(self.progress, cachedSpineXNorm);
-          syncFloatingHud();
+          applyScrollChoreography(self.progress);
         },
         onRefresh: (self) => {
           syncSpineX();
-          fluidStage.setBeamCompression(self.progress, cachedSpineXNorm);
+          applyScrollChoreography(self.progress);
         },
       });
       triggers.push(beamST);
@@ -740,8 +780,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
   } else {
     onReducedScroll = () => {
       const p = Math.max(0, Math.min(1, window.scrollY / (cachedHeroH * 0.72)));
-      fluidStage.setBeamCompression(p, cachedSpineXNorm);
-      syncFloatingHud();
+      applyScrollChoreography(p);
     };
     window.addEventListener('scroll', onReducedScroll, { passive: true });
     onReducedScroll();
