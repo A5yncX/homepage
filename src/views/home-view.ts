@@ -9,7 +9,11 @@
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { renderLeftBracketSvg, renderRightBracketSvg } from '../components/zuji-mark.ts';
-import { FluidStageController } from '../components/fluid-stage.ts';
+import {
+  FluidStageController,
+  type OpticalPaletteId,
+  type OpticalSceneId,
+} from '../components/fluid-stage.ts';
 import { ThreadStreamController } from '../components/thread-stream.ts';
 import { TapeDeckController, type TapeScale, type TapeFilter, type TapeEntry } from '../components/tape-deck.ts';
 import { EXTERNAL_URLS } from '../components/detail-card.ts';
@@ -142,6 +146,42 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
           </footer>
         </div>
       </section>
+
+      <!-- Minimal Non-Intrusive Offline Background Preview Switcher HUD (Bottom-Left, Collapsible) -->
+      <aside class="ax-bg-hud" data-bg-hud aria-label="Optical background preview switcher">
+        <div class="ax-bg-hud-bar">
+          <button
+            type="button"
+            class="ax-bg-hud-toggle"
+            data-bg-hud-toggle
+            aria-expanded="true"
+            aria-label="Collapse or expand optical background controls"
+          >
+            <span class="ax-bg-hud-dot" aria-hidden="true"></span>
+            <span class="ax-bg-hud-label">BG</span>
+          </button>
+          <div class="ax-bg-hud-panel" data-bg-hud-panel>
+            <div class="ax-bg-hud-row" role="group" aria-label="Optical scene">
+              <button type="button" class="ax-bg-chip is-active" data-bg-scene="egg" aria-pressed="true">1 光卵色散</button>
+              <button type="button" class="ax-bg-chip" data-bg-scene="eclipse" aria-pressed="false">2 暗星日蚀</button>
+              <button type="button" class="ax-bg-chip" data-bg-scene="aurora" aria-pressed="false">3 极光夜丘</button>
+              <button type="button" class="ax-bg-chip" data-bg-scene="prism" aria-pressed="false">4 棱镜丝绸</button>
+            </div>
+            <div class="ax-bg-hud-row ax-bg-hud-row--meta">
+              <div class="ax-bg-hud-seg" role="group" aria-label="Color convergence palette">
+                <button type="button" class="ax-bg-chip is-active" data-bg-palette="reference" aria-pressed="true">克制虹晕</button>
+                <button type="button" class="ax-bg-chip" data-bg-palette="tron" aria-pressed="false">冰蓝收束</button>
+              </div>
+              <span class="ax-bg-hud-sep" aria-hidden="true">·</span>
+              <div class="ax-bg-hud-seg" role="group" aria-label="Quick preview jump">
+                <button type="button" class="ax-bg-chip" data-bg-jump="page1">P1</button>
+                <button type="button" class="ax-bg-chip" data-bg-jump="page2">P2 星辰</button>
+                <button type="button" class="ax-bg-chip" data-bg-jump="rotate">Thread ⇄ Tape</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
     </div>
   `;
 
@@ -311,9 +351,37 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
   };
   loadLiveFeed();
 
-  // Expose safe read-only verification state & sub-pixel spine alignment check
+  // Sync initial BG HUD pill state with URL params (`?scene=...&palette=...`)
+  const bgHudEl = container.querySelector<HTMLElement>('[data-bg-hud]');
+
+  const syncBgHudButtons = () => {
+    const curScene = fluidStage.getScene();
+    const curPalette = fluidStage.getPalette();
+    container.querySelectorAll<HTMLButtonElement>('[data-bg-scene]').forEach((b) => {
+      const active = b.dataset.bgScene === curScene;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    container.querySelectorAll<HTMLButtonElement>('[data-bg-palette]').forEach((b) => {
+      const active = b.dataset.bgPalette === curPalette;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  };
+  syncBgHudButtons();
+
+  // Expose safe verification & preview control API + sub-pixel spine alignment check
   (window as unknown as Record<string, unknown>).__axFluid = {
     getState: () => fluidStage.getDebugState(),
+    setScene: (scene: OpticalSceneId, instant = false) => {
+      fluidStage.setScene(scene, instant);
+      syncBgHudButtons();
+    },
+    setPalette: (palette: OpticalPaletteId, instant = false) => {
+      fluidStage.setPalette(palette, instant);
+      syncBgHudButtons();
+    },
+    setFrozenTime: (t: number | null) => fluidStage.setFrozenTime(t),
     getMorphActive: () => streamMorph.isActive(),
     getMorphProgress: () => streamMorph.getProgress(),
     getFeedStats: () => ({
@@ -394,6 +462,53 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
   const onClick = (ev: Event) => {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
+
+    const bgToggle = target.closest<HTMLButtonElement>('[data-bg-hud-toggle]');
+    if (bgToggle && bgHudEl) {
+      const collapsed = bgHudEl.classList.toggle('is-collapsed');
+      bgToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      return;
+    }
+
+    const bgSceneBtn = target.closest<HTMLButtonElement>('[data-bg-scene]');
+    if (bgSceneBtn && bgSceneBtn.dataset.bgScene) {
+      fluidStage.setScene(bgSceneBtn.dataset.bgScene as OpticalSceneId);
+      syncBgHudButtons();
+      return;
+    }
+
+    const bgPaletteBtn = target.closest<HTMLButtonElement>('[data-bg-palette]');
+    if (bgPaletteBtn && bgPaletteBtn.dataset.bgPalette) {
+      fluidStage.setPalette(bgPaletteBtn.dataset.bgPalette as OpticalPaletteId);
+      syncBgHudButtons();
+      return;
+    }
+
+    const bgJumpBtn = target.closest<HTMLButtonElement>('[data-bg-jump]');
+    if (bgJumpBtn && bgJumpBtn.dataset.bgJump) {
+      const action = bgJumpBtn.dataset.bgJump;
+      if (action === 'page1') {
+        if (currentMode === 'tape') {
+          setStreamMode('thread');
+        }
+        window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+      } else if (action === 'page2') {
+        const y = Math.round(streamSection.offsetTop);
+        window.scrollTo({ top: y, behavior: reduceMotion ? 'auto' : 'smooth' });
+      } else if (action === 'rotate') {
+        const nextMode: StreamMode = currentMode === 'thread' ? 'tape' : 'thread';
+        const minStreamY = Math.round(streamSection.offsetTop);
+        if (window.scrollY < minStreamY - 120) {
+          window.scrollTo({ top: minStreamY, behavior: 'auto' });
+          fluidStage.setBeamCompression(1, cachedSpineXNorm);
+          syncFloatingHud();
+          window.requestAnimationFrame(() => setStreamMode(nextMode));
+        } else {
+          setStreamMode(nextMode);
+        }
+      }
+      return;
+    }
 
     const modeBtn = target.closest<HTMLButtonElement>('[data-view-mode]');
     if (modeBtn) {
