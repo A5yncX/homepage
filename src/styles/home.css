@@ -279,19 +279,20 @@
   min-height: 18px;
   font-family: var(--ax-ind-mono);
   font-size: 12.5px;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--ax-ink);
+  color: rgba(246, 250, 255, 0.94);
+  mix-blend-mode: difference;
   opacity: 0;
   transform: translateY(5px);
   transition:
-    opacity 0.28s var(--ax-backdrop-ease),
-    transform 0.28s var(--ax-backdrop-ease);
+    opacity 240ms var(--ease-out),
+    transform 240ms var(--ease-out);
 }
 
 .ax-hero[data-active-backdrop='async'] .ax-backdrop-caption,
 .ax-hero[data-active-backdrop='x'] .ax-backdrop-caption {
-  opacity: 0.94;
+  opacity: 0.96;
   transform: translateY(0);
 }
 
@@ -2052,6 +2053,11 @@
   color: var(--ax-ink);
   border-color: rgba(55, 208, 255, 0.52);
   background-color: rgba(55, 208, 255, 0.14);
+}
+
+.ax-bg-chip--random {
+  color: var(--ax-accent);
+  border-color: rgba(55, 208, 255, 0.26);
 }
 
 .ax-bg-chip:focus-visible,

@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
  * Builds a 100% self-contained, zero-external-request single-file offline HTML preview:
- *   D:\orca\homepage-prod\dist-offline\asyncx-home-bg-preview.html
+ *   D:\orca\homepage-prod\dist-offline\asyncx-home-bg-preview-v2.html
  *
  * - Fetches a fresh live `schemaVersion: 2` snapshot from `https://now-api.asyncx.top/api/latest.json`
  *   (ZERO fake/mock data!).
  * - Downloads and base64-inlines all referenced real artwork covers (`artworkUrl` / `coverUrl`)
  *   so every Thread row, Tape card, and tall scrollable detail card renders real imagery with
  *   0 external network requests even on `file://`.
- * - Base64-inlines Sakamoto & Axion hover textures, favicon SVG, and all local WOFF2 fonts.
+ * - Base64-inlines favicon SVG and all local WOFF2 fonts (heavy Sakamoto/Axion hover JPGs removed!).
  * - Compiles the full TypeScript/Vite app into a single inline IIFE `<script>` + inline `<style>`.
  */
 
@@ -21,7 +21,7 @@ import { build as viteBuild } from 'vite';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'dist-offline');
-const OUT_FILE = path.join(OUT_DIR, 'asyncx-home-bg-preview.html');
+const OUT_FILE = path.join(OUT_DIR, 'asyncx-home-bg-preview-v2.html');
 const TMP_BUILD_DIR = path.join(ROOT, '.tmp-offline-build');
 const SNAPSHOT_URL = 'https://now-api.asyncx.top/api/latest.json';
 
@@ -116,11 +116,7 @@ async function main() {
       `(${(artStats.fetchedBytes / 1024).toFixed(1)} KB raw, failed=${artStats.failedCount})`
   );
 
-  const [sakamotoUri, axionUri, faviconUri] = await Promise.all([
-    readAsDataUri('public/media/sakamoto-bw.jpg', 'image/jpeg'),
-    readAsDataUri('public/media/axion-cover.jpg', 'image/jpeg'),
-    readAsDataUri('public/favicon.svg', 'image/svg+xml'),
-  ]);
+  const faviconUri = await readAsDataUri('public/favicon.svg', 'image/svg+xml');
 
   await fs.rm(TMP_BUILD_DIR, { recursive: true, force: true });
 
@@ -159,9 +155,7 @@ async function main() {
     if (cssFile) cssCode = await fs.readFile(path.join(TMP_BUILD_DIR, cssFile), 'utf8');
   }
 
-  // Verify no un-inlined external asset URLs remain in CSS
   const snapshotJson = escapeInlineScript(JSON.stringify(snapshot));
-  const mediaJson = escapeInlineScript(JSON.stringify({ async: sakamotoUri, x: axionUri }));
   const safeJs = escapeInlineScript(jsCode);
 
   const html = `<!doctype html>
@@ -169,10 +163,10 @@ async function main() {
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ASYNCX — Optical Convergence Background Preview (Offline)</title>
+    <title>ASYNCX — Optical Convergence Background Preview v2 (Offline)</title>
     <meta
       name="description"
-      content="AsyncX Offline Optical Background Preview — 4 WebGL2 GLSL Optical Dark-Field Scenes + 3D Helical Micro-Starfield + 90° Thread/Tape Co-Rotation."
+      content="AsyncX Offline Optical Background Preview v2 — 4 Keplerian WebGL2 GLSL Optical Dark-Field Scenes + Random Load + 3D Helical Micro-Starfield + 90° Thread/Tape Co-Rotation."
     />
     <link rel="icon" type="image/svg+xml" href="${faviconUri}" />
     <style>${cssCode}</style>
@@ -180,7 +174,6 @@ async function main() {
   <body>
     <div id="ax-app" class="ax-shell"></div>
     <script>
-      window.__AX_OFFLINE_MEDIA__ = ${mediaJson};
       window.__AX_OFFLINE_SNAPSHOT__ = ${snapshotJson};
     </script>
     <script>${safeJs}</script>

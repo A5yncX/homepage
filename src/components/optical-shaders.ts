@@ -1,17 +1,20 @@
 /**
- * ASYNCX WebGL2 GLSL Optical Convergence Shaders + 3D Helical Micro-Starfield
+ * ASYNCX WebGL2 GLSL Optical Convergence Shaders + 3D Helical Micro-Starfield (v2.1)
  *
  * Faithfully ports all 4 optical dark-field artworks from the owner's reference source
- * into native 60fps WebGL2 ES 3.00 fragment shaders (zero css-doodle CPU overhead):
- *   1. `egg`     — 光卵色散 (Chromatic Halo: Fourier harmonic rim dispersion + 4-pt star + 4-layer dust + 35mm grain)
- *   2. `eclipse` — 暗星日蚀 (Planetary Limb: 13x20 glow cloud + 21-stop Chebyshev rainbow fringe + dual stars + dust + grain)
- *   3. `aurora`  — 极光夜丘 (Night Ridges: 5-lamp nocturnal mist + 3 translucent rolling aurora ridges + 8-ray star + dust + grain)
- *   4. `prism`   — 棱镜丝绸 (Silk Light Bands: 39 oblique Gaussian prismatic caustics + upper star + colorful stardust + grain)
+ * into native 60fps WebGL2 ES 3.00 fragment shaders (zero css-doodle CPU overhead) with
+ * unmistakably visible, poised astronomical Keplerian motion (`omega ~ r^(-1.5)`):
+ *   1. `egg`     — 光卵色散 (Chromatic Halo: Fourier harmonic rim precession + Keplerian curved dust orbits)
+ *   2. `eclipse` — 暗星日蚀 (Planetary Limb: orbital breathing + flowing limb dispersion + celestial arc stars)
+ *   3. `aurora`  — 极光夜丘 (Night Ridges: multi-phase undulating aurora crests + drifting mist + zenith arc stars)
+ *   4. `prism`   — 棱镜丝绸 (Silk Light Bands: gentle silk rotation/caustic shear + inclined celestial stardust)
  *
  * Plus:
  *   - Built-in smooth 2-grade tone convergence (`uPaletteMix`: 0 = 原版克制虹晕, 1 = 收束冰蓝暗夜)
+ *   - Whisper-quiet Page 1 hover micro optical tint shimmer (cool blue for Async / warm amber for X) —
+ *     ZERO distracting full-screen hover background images!
  *   - Unified 90-degree world rotation (`uBeamAngle`: 0 -> PI/2) locking optical field, 1px optical spine, and
- *     the 3D helical micro-starfield orbiting the optical beam in exact 1:1 lockstep.
+ *     the 540-star 3D Keplerian helical micro-starfield in exact 1:1 lockstep.
  */
 
 import { PRISM_SPLAT_GLSL } from './eclipse-data.ts';
@@ -58,17 +61,12 @@ uniform float uPaletteMix;   // 0.0 = Reference Chromatic (原版克制虹晕), 
 uniform float uSceneAlpha;   // 0..1 for seamless scene crossfade
 
 uniform vec2 uMouse;         // normalized [0..1] pointer position
-uniform float uHoverAsync;   // 0..1 smooth Sakamoto reveal
-uniform float uHoverX;       // 0..1 smooth Axion reveal
-uniform float uRipple;       // transient liquid displacement impulse
-uniform float uHasTexAsync;
-uniform float uHasTexX;
-uniform float uAspectAsync;
-uniform float uAspectX;
+uniform float uHoverAsync;   // 0..1 whisper cool-blue star shimmer lift on Async hover
+uniform float uHoverX;       // 0..1 whisper warm-amber star shimmer lift on X hover
 
-uniform sampler2D uTexAsync;
-uniform sampler2D uTexX;
 uniform sampler2D uEclipseLut;
+
+const float TWO_PI = 6.28318530718;
 
 float hash21(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -115,16 +113,44 @@ float splat(float dx, float dy, float sx, float sy, float w) {
   return exp(-(rx * rx + ry * ry));
 }
 
-vec2 coverUv(vec2 uv, float texAspect, float viewAspect, vec2 focus) {
-  vec2 outUv = uv;
-  if (viewAspect > texAspect) {
-    float scale = texAspect / viewAspect;
-    outUv.y = (uv.y - focus.y) * scale + focus.y;
-  } else {
-    float scale = viewAspect / texAspect;
-    outUv.x = (uv.x - focus.x) * scale + focus.x;
-  }
-  return clamp(outUv, 0.002, 0.998);
+/**
+ * Seam-free polar Keplerian orbital cell evaluator (omega = kSpeed / r^1.5).
+ * Inner orbital shells revolve visibly faster than outer shells while every star/dust
+ * pinpoint remains a razor-sharp Euclidean circle (zero tangential arc distortion).
+ */
+void evalKeplerOrbitCell(
+  vec2 pos,
+  vec2 center,
+  float dr,
+  float kSpeed,
+  float t,
+  float layerOff,
+  out vec2 cellId,
+  out vec2 starPos,
+  out float sdist
+) {
+  vec2 rel = pos - center;
+  float r = length(rel);
+  float rIdx = floor(r / dr);
+  float rShell = (rIdx + 0.5) * dr;
+  float nBins = max(12.0, floor(TWO_PI * max(rShell, dr) / dr));
+  float dAng = TWO_PI / nBins;
+
+  float omega = kSpeed / pow(max(rShell, 0.24), 1.5);
+  float phase = mod(t * omega, TWO_PI);
+  float ang = atan(rel.y, rel.x);
+  float rotAng = mod(ang - phase + TWO_PI, TWO_PI);
+  float aIdx = floor(rotAng / dAng);
+
+  cellId = vec2(rIdx, aIdx) + layerOff;
+  float ra = randCell(cellId, 1.0);
+  float rb = randCell(cellId, 2.0);
+
+  float starR = (rIdx + 0.22 + 0.56 * ra) * dr;
+  float starAngLocal = (aIdx + 0.22 + 0.56 * rb) * dAng;
+  float starAngWorld = starAngLocal + phase;
+  starPos = center + vec2(cos(starAngWorld), sin(starAngWorld)) * starR;
+  sdist = length(pos - starPos);
 }
 
 /**
@@ -136,12 +162,10 @@ vec3 applyToneConvergence(vec3 rawCol, float shadowFloor, float shadowKnee) {
   vec3 c = clamp(rawCol, 0.0, 1.0);
   float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
 
-  // Mode 0: Faithful restrained chromatic dispersion converged onto #06080E dark obsidian floor
   vec3 refVoid = vec3(0.0235, 0.0314, 0.0549); // #06080E
   float darkPull = 1.0 - smoothstep(shadowFloor, shadowKnee, lum);
   vec3 refCol = mix(c, mix(refVoid, c * 0.42, 0.35), darkPull * 0.78);
 
-  // Mode 1: TRON Cold Converged (#04060A obsidian + #081829 cobalt + #37D0FF ice cyan + restrained #FF8A2A amber)
   vec3 tVoid   = vec3(0.0157, 0.0235, 0.0392); // #04060A
   vec3 tCobalt = vec3(0.0353, 0.1137, 0.2039); // #091D34
   vec3 tCyan   = vec3(0.2157, 0.8157, 1.0000); // #37D0FF
@@ -159,10 +183,8 @@ vec3 applyToneConvergence(vec3 rawCol, float shadowFloor, float shadowKnee) {
   tronCol = mix(tronCol, tCyan, smoothstep(0.24, 0.76, adjLum) * (0.68 + 0.32 * smoothstep(0.04, 0.30, chroma)));
   tronCol = mix(tronCol, tIce, smoothstep(0.70, 0.98, adjLum) * 0.88);
 
-  // Preserve warm chromatic rim / caustic / diffraction star warmth as restrained CLU amber
   float amberMask = warmth * smoothstep(0.06, 0.34, chroma) * smoothstep(0.14, 0.65, adjLum) * (1.0 - smoothstep(0.86, 0.99, adjLum));
   tronCol = mix(tronCol, mix(tAmber, tWarmHi, smoothstep(0.45, 0.90, adjLum)), clamp(amberMask * 0.62, 0.0, 0.62));
-  // Keep razor-crisp white-hot star centers pure
   float starCore = smoothstep(0.86, 0.99, minCh);
   tronCol = mix(tronCol, vec3(0.97, 0.985, 1.0), starCore * 0.85);
 
@@ -171,7 +193,7 @@ vec3 applyToneConvergence(vec3 rawCol, float shadowFloor, float shadowKnee) {
 
 /**
  * Shared Page 1 -> Page 2 optical beam convergence, 90-degree rotating SDF 1px optical axis,
- * and Page 1 hover Sakamoto/Axion liquid ripple texture reveal.
+ * and whisper-quiet Page 1 micro optical tint shimmer on [Async] / [X] hover (zero background image!).
  */
 vec3 compositeOpticalStage(
   vec3 opticalCol,
@@ -204,10 +226,24 @@ vec3 compositeOpticalStage(
 
   vec3 col = mix(darkFloor, opticalCol, clamp(heroFullMask * uReveal, 0.0, 1.0));
 
+  // Whisper-quiet optical shimmer on Page 1 [Async] / [X] hover (cool ice-blue vs warm amber star sheen)
+  float heroVisibility = (1.0 - smoothstep(0.18, 0.65, c)) * (1.0 - rotBlend) * uReveal;
+  if ((uHoverAsync > 0.002 || uHoverX > 0.002) && heroVisibility > 0.002) {
+    float centerRad = length(rotIso);
+    float centerEnv = exp(-pow(centerRad / 0.52, 2.0));
+    float shimmer = 0.86 + 0.14 * sin(uTime * 2.2 - centerRad * 9.0);
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    float highlightGate = 0.35 + 0.65 * smoothstep(0.12, 0.65, lum);
+    // Async hover -> subtle cool-blue optical tint shift
+    col += vec3(0.075, 0.215, 0.335) * (uHoverAsync * heroVisibility * centerEnv * highlightGate * shimmer * 0.26);
+    // X hover -> subtle warm-amber optical tint shift
+    col += vec3(0.310, 0.175, 0.065) * (uHoverX * heroVisibility * centerEnv * highlightGate * shimmer * 0.26);
+  }
+
   // Subtle scene-tinted optical filament converging into the 1px spine during Page 1 -> Page 2 scroll
   float scrollCoreW = mix(0.075, 0.00075, smoothstep(0.16, 0.96, c));
   float scrollCore = exp(-pow(axisDistNorm / max(scrollCoreW, 0.0005), 2.0)) * smoothstep(0.12, 0.78, c);
-  float beamFlow = 0.78 + 0.22 * sin(rotIso.y * 8.5 - uTime * 1.15);
+  float beamFlow = 0.78 + 0.22 * sin(rotIso.y * 8.5 - uTime * 1.65);
   float scrollMidPeak = sin(clamp(c, 0.0, 1.0) * 3.14159265);
   float scrollStrength = scrollCore * beamFlow * beamTopFeather * uReveal * (1.0 - rotBlend) * mix(1.0, 0.45, uQuiet);
 
@@ -226,45 +262,6 @@ vec3 compositeOpticalStage(
   vec3 morphAxisCol = mix(ruleOuter, calmCyan, uMorphPulse * 0.32);
   col = mix(col, morphAxisCol, clamp(morphAxisAlpha, 0.0, 1.0));
   col += calmCyan * 0.28 * exp(-axisDistPx / max(10.0, 16.0 * pxW)) * endFade * uMorphPulse * 0.22;
-
-  // Preserved Page 1 Liquid Ripple Texture Reveal + Mouse Parallax for [Async] / [X] hover
-  float heroVisibility = (1.0 - smoothstep(0.18, 0.65, c)) * (1.0 - rotBlend) * uReveal;
-  float hoverMix = clamp(uHoverAsync + uHoverX, 0.0, 1.0) * heroVisibility;
-
-  if (hoverMix > 0.002) {
-    vec2 parallax = (uMouse - 0.5) * 0.032;
-    float rip = 0.003 + uRipple * 0.026;
-    vec2 wave = vec2(
-      sin(uv.y * 13.0 + uTime * 2.5 + rotIso.x * 3.2),
-      cos(uv.x * 10.5 - uTime * 2.0 + rotIso.y * 3.2)
-    ) * rip;
-
-    vec2 sampleUv = uv + parallax + wave;
-    vec3 texCol = vec3(0.0);
-    float texWeight = 0.0;
-
-    if (uHoverAsync > 0.002 && uHasTexAsync > 0.5) {
-      vec2 aUv = coverUv(sampleUv, uAspectAsync, viewAspect, vec2(0.28, 0.36));
-      texCol += texture(uTexAsync, aUv).rgb * uHoverAsync;
-      texWeight += uHoverAsync;
-    }
-    if (uHoverX > 0.002 && uHasTexX > 0.5) {
-      vec2 xUv = coverUv(sampleUv, uAspectX, viewAspect, vec2(0.50, 0.48));
-      texCol += texture(uTexX, xUv).rgb * uHoverX;
-      texWeight += uHoverX;
-    }
-
-    if (texWeight > 0.002) {
-      texCol /= max(texWeight, 0.001);
-      float rad = length((uv - vec2(0.5, 0.46)) * vec2(1.15, 1.0));
-      float vig = 1.0 - smoothstep(0.30, 0.96, rad) * 0.60;
-      float bottomFeather = 1.0 - smoothstep(0.72, 0.99, uv.y);
-      vec3 gradedTex = texCol * 0.72;
-      float imgOpacity = 0.52 * hoverMix * vig * bottomFeather;
-      vec3 veiledBase = mix(col, darkFloor, hoverMix * 0.54);
-      col = mix(veiledBase, gradedTex, clamp(imgOpacity, 0.0, 0.58));
-    }
-  }
 
   return col;
 }
@@ -315,37 +312,41 @@ void main() {
 
 // ============================================================================
 // SCENE 1 · 光卵色散 (Egg / Chromatic Halo)
+// Visible continuous Fourier chromatic precession + elliptical tilt + Keplerian curved dust orbits
 // ============================================================================
 const EGG_SCENE_BODY = `
 vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   float gx = g.x;
   float gy = g.y + 0.004;
 
-  // Slow 60fps breathing evolution (subtle ring phase drift, gentle egg tilt/breathe, star shimmer)
-  float r_hue  = 0.24 * sin(t * 0.22) + 0.14 * cos(t * 0.13);
-  float r_erot = 0.10 * sin(t * 0.17 + 0.4);
-  float r_easp = 1.0 + 0.032 * sin(t * 0.24);
-  float r_ex   = 1.0 + 0.014 * cos(t * 0.19);
-  float r_ey   = 1.0 + 0.014 * sin(t * 0.21);
-  float r_wbx  = 0.016 * sin(t * 0.20);
-  float r_wby  = 0.012 * cos(t * 0.16);
-  float r_wbs  = 1.0 + 0.05 * sin(t * 0.18);
+  // Poised, unmistakably visible astronomical precession (noticeable within 1-2s!)
+  float r_hue  = t * 0.28 + 0.20 * sin(t * 0.52);
+  float r_erot = 0.20 * sin(t * 0.42 + 0.4) + 0.06 * cos(t * 0.27);
+  float r_easp = 1.0 + 0.058 * sin(t * 0.56);
+  float r_ex   = 1.0 + 0.025 * cos(t * 0.44);
+  float r_ey   = 1.0 + 0.025 * sin(t * 0.48);
+  float r_wbx  = 0.048 * cos(t * 0.62);
+  float r_wby  = 0.038 * sin(t * 0.50);
+  float r_wbs  = 1.0 + 0.09 * sin(t * 0.45);
   float r_wst  = 0.93;
-  float r_wwx  = 0.018 * cos(t * 0.19 + 1.1);
-  float r_wwy  = 0.014 * sin(t * 0.15 + 0.5);
-  float r_wws  = 1.0 + 0.06 * cos(t * 0.22);
-  float r_gold = 0.018 * sin(t * 0.14);
-  float r_fsig = 1.0 + 0.04 * sin(t * 0.15);
-  float r_fbri = 0.98 + 0.06 * cos(t * 0.19);
-  float r_fcy  = 0.012 * sin(t * 0.12);
-  float r_sha  = 0.095 + 0.025 * sin(t * 0.34);
-  float r_srot = 0.07 * sin(t * 0.16);
-  float r_sarm = 1.0 + 0.06 * sin(t * 0.28);
-  float r_sax  = 1.0 + 0.08 * sin(t * 0.42);
-  float r_say  = 1.0 + 0.07 * cos(t * 0.37);
-  float r_sbr  = 0.98 + 0.08 * sin(t * 0.55);
+  float r_wwx  = 0.052 * sin(t * 0.56 + 1.1);
+  float r_wwy  = 0.040 * cos(t * 0.46 + 0.5);
+  float r_wws  = 1.0 + 0.09 * cos(t * 0.52);
+  float r_gold = 0.035 * sin(t * 0.40);
+  float r_fsig = 1.0 + 0.06 * sin(t * 0.36);
+  float r_fbri = 0.98 + 0.08 * cos(t * 0.42);
+  float r_fcy  = 0.024 * sin(t * 0.34);
+  float r_sha  = 0.10 + 0.038 * sin(t * 0.85);
 
-  // Elliptical polar coordinates in the egg's tilted frame
+  // Subtle star shimmer boost on Async/X hover
+  float hoverBoost = 1.0 + 0.18 * (uHoverAsync + uHoverX);
+  float r_srot = t * 0.12 + 0.14 * sin(t * 0.72);
+  float r_sarm = 1.0 + 0.09 * sin(t * 0.78);
+  float r_sax  = (1.0 + 0.16 * sin(t * 1.12)) * hoverBoost;
+  float r_say  = (1.0 + 0.14 * cos(t * 0.96)) * hoverBoost;
+  float r_sbr  = (0.98 + 0.14 * sin(t * 1.45)) * hoverBoost;
+
+  // Elliptical polar coordinates in the egg's precessing frame
   float ec = cos(r_erot);
   float es = sin(r_erot);
   float ax = gx * ec - gy * es;
@@ -435,7 +436,7 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   float bs = smoothstep(0.84, 0.93, re) * (1.0 - smoothstep(1.05, 1.2, re));
   col = mix(vec3(bl), col, 1.0 + 0.16 * bs);
 
-  // Dark blue-obsidian field background (with soft horizontal envelope so widescreen edges rest in #06080E)
+  // Dark blue-obsidian field background
   float sig = r_fsig * (0.39 - 0.035 * smoothstep(-0.04, 0.2, gy));
   float field = exp(-pow(abs(gy + 0.005 - r_fcy) / sig, 2.0)) * exp(-pow(abs(gx) / max(0.85, 0.72 * viewAspect), 2.2));
   vec3 dim = vec3(0.032, 0.036, 0.058) + vec3(0.133, 0.345, 0.667) * field * r_fbri * 0.88;
@@ -446,7 +447,7 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   float shine = r_sha * exp(-pow(abs(ay) / 0.16, 2.0)) * exp(-pow(abs(re - 0.84) / 0.065, 2.0));
   col += vec3(1.0, 0.97, 0.99) * shine;
 
-  // Center warm-white 4-pointed diffraction star
+  // Center warm-white 4-pointed diffraction star (with whisper hover color tint)
   float sgx = gx;
   float sgy = gy + 0.003;
   float ssc = cos(r_srot);
@@ -459,27 +460,30 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   float shalo = 0.012 / (1.0 + pow(sd / 0.035, 2.0));
   float spx = r_sbr * (0.72 * exp(-sya / 0.0011) * exp(-pow(sxa / (0.058 * r_sax), 1.6)) + 0.18 * exp(-sya / 0.003) * exp(-pow(sxa / (0.028 * r_sax), 1.6)));
   float spy = r_sbr * (0.68 * exp(-sxa / 0.0011) * exp(-pow(sya / (0.047 * r_say), 1.6)) + 0.17 * exp(-sxa / 0.003) * exp(-pow(sya / (0.024 * r_say), 1.6)));
+  vec3 starRayTint = mix(vec3(1.0, 0.97, 0.92), vec3(0.68, 0.92, 1.0), uHoverAsync * 0.65);
+  starRayTint = mix(starRayTint, vec3(1.0, 0.78, 0.48), uHoverX * 0.65);
   col = mix(col, vec3(1.0, 0.985, 0.955), clamp((score * 0.86 + sglow * 0.42) * r_sbr, 0.0, 1.0));
-  col += vec3(1.0, 0.97, 0.92) * clamp(spx + spy + shalo * r_sbr, 0.0, 1.0);
+  col += starRayTint * clamp(spx + spy + shalo * r_sbr, 0.0, 1.0);
 
-  // 4-layer procedural cosmic dust specks
-  const float CS[4] = float[4](0.0095, 0.017, 0.030, 0.056);
+  // 4-layer cosmic dust orbiting around the optical egg center on Keplerian curved tracks (omega ~ r^-1.5)
+  const float CS[4] = float[4](0.011, 0.019, 0.032, 0.056);
   const float OFF[4] = float[4](11.3, 43.7, 79.1, 121.9);
-  const float MULT[4] = float[4](0.80, 0.76, 0.70, 0.62);
+  const float MULT[4] = float[4](0.82, 0.78, 0.72, 0.64);
   const float RR0[4] = float[4](0.80, 1.00, 1.25, 1.55);
   const float RR1[4] = float[4](0.55, 0.70, 0.95, 1.40);
+  const float KSPEED[4] = float[4](0.044, 0.036, 0.028, 0.020);
 
   for (int k = 0; k < 4; k++) {
-    float cs = CS[k];
-    vec2 cc = floor(vec2(ax, ay) / cs);
-    vec2 cec = cc + OFF[k];
-    float ra = randCell(cec, 1.0);
-    float rb = randCell(cec, 2.0);
+    vec2 cec;
+    vec2 dpos;
+    float sdist;
+    evalKeplerOrbitCell(vec2(ax, ay), vec2(0.004, 0.004), CS[k], KSPEED[k], t, OFF[k], cec, dpos, sdist);
+
     float rc = randCell(cec, 3.0);
     float rd = randCell(cec, 4.0);
     float rk = randCell(cec, 5.0);
-    float dpx = (cc.x + 0.25 + 0.5 * ra) * cs;
-    float dpy = (cc.y + 0.25 + 0.5 * rb) * cs;
+    float dpx = dpos.x;
+    float dpy = dpos.y;
 
     float ddx = dpx - 0.004;
     float ddy = dpy - 0.004;
@@ -492,7 +496,8 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
     float brw = exp(-pow(abs(dpx - 0.32) / 0.085, 2.0) - pow(abs(dpy - 0.33) / 0.085, 2.0));
     float tailw = exp(-pow(abs(dpx - 0.02) / 0.12, 2.0) - pow(abs(dpy - 0.58) / 0.055, 2.0));
     float bandw = exp(-pow(abs(dre - 1.27) / 0.30, 2.0)) * smoothstep(-0.64, -0.44, dpy) * (1.0 - smoothstep(0.50, 0.68, dpy)) * (1.0 - clamp(topw + botw, 0.0, 1.0));
-    float dense = ((topw + topw2) + (botw + 1.1 * botw2) + 0.65 * blw + 0.55 * brw + 0.30 * tailw + 0.42 * bandw) * (0.05 + 0.95 * smoothstep(0.88, 1.04, dre));
+    float outerField = 0.16 * exp(-pow(abs(dre - 1.85) / 0.85, 2.0));
+    float dense = ((topw + topw2) + (botw + 1.1 * botw2) + 0.65 * blw + 0.55 * brw + 0.30 * tailw + 0.42 * bandw + outerField) * (0.06 + 0.94 * smoothstep(0.86, 1.04, dre));
 
     if (rd < dense * MULT[k]) {
       float sidew = smoothstep(-0.04, 0.16, dpx);
@@ -512,10 +517,10 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
       } else if (cat < pw + pg + pc + pb) {
         dcol = hc < 0.5 ? vec3(0.247, 0.490, 1.0) : vec3(0.431, 0.651, 1.0);
       }
-      float rr = (RR0[k] + rc * rc * RR1[k]) / 980.0;
-      float sdist = length(vec2(ax - dpx, ay - dpy));
-      float dotv = clamp((rr - sdist) / 0.00052, 0.0, 1.0);
-      col = mix(col, dcol * (0.84 + 0.16 * rk), dotv);
+      float tw = 0.82 + 0.18 * sin(t * (1.8 + rk * 2.2) + hc * 6.28);
+      float rr = (RR0[k] + rc * rc * RR1[k]) / 960.0;
+      float dotv = clamp((rr - sdist) / 0.00054, 0.0, 1.0);
+      col = mix(col, dcol * (0.84 + 0.16 * rk) * tw, dotv);
     }
   }
 
@@ -542,6 +547,7 @@ export const EGG_FRAG_SRC = wrapSceneFrag(
 
 // ============================================================================
 // SCENE 2 · 暗星日蚀 (Eclipse / Planetary Limb)
+// Orbital limb breathing + flowing dispersion arc + nebula advection + celestial circular star tracks
 // ============================================================================
 const ECLIPSE_SCENE_BODY = `
 vec3 evalFringeStop(int stopIdx, float xb) {
@@ -574,34 +580,39 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   float gx = g.x;
   float gy = g.y;
 
-  // Slow 60fps breathing evolution
-  float r_rad  = 0.020 * sin(t * 0.21);
-  float r_fsh  = 0.012 * sin(t * 0.29 + 0.8);
-  float r_arc  = 2.6 * sin(t * 0.16);
-  float r_rot  = 0.055 * sin(t * 0.14 + 0.5);
-  float r_glb  = 0.99 + 0.05 * cos(t * 0.23);
-  float r_hg   = 0.14 * sin(t * 0.15);
-  float r_hf   = 0.18 * sin(t * 0.15);
-  float r_srot = 0.08 * sin(t * 0.18);
-  float r_sarm = 1.0 + 0.06 * sin(t * 0.26);
-  float r_sax  = 1.0 + 0.08 * cos(t * 0.38);
-  float r_sbr  = 0.98 + 0.08 * sin(t * 0.52);
+  // Poised visible astronomical motion (orbital breathing, flowing dispersion arc, nebula advection)
+  float r_rad  = 0.036 * sin(t * 0.55) + 0.014 * cos(t * 0.34);
+  float r_fsh  = 0.022 * sin(t * 0.72 + 0.6);
+  float r_arc  = 7.5 * sin(t * 0.48) + 3.0 * cos(t * 0.31);
+  float r_rot  = 0.13 * sin(t * 0.38 + 0.5);
+  float r_glb  = 0.99 + 0.08 * cos(t * 0.52);
+  float r_hg   = 0.20 * sin(t * 0.36);
+  float r_hf   = t * 0.16 + 0.18 * sin(t * 0.42);
+
+  float hoverBoost = 1.0 + 0.18 * (uHoverAsync + uHoverX);
+  float r_srot = t * 0.10 + 0.14 * sin(t * 0.78);
+  float r_sarm = 1.0 + 0.09 * sin(t * 0.74);
+  float r_sax  = (1.0 + 0.16 * cos(t * 1.05)) * hoverBoost;
+  float r_sbr  = (0.98 + 0.15 * sin(t * 1.38)) * hoverBoost;
 
   // Planetary limb polar coordinates
-  float qx = gx + 0.7422;
-  float qy = gy - 1.2827;
+  vec2 planetCenter = vec2(-0.7422, 1.2827);
+  float qx = gx - planetCenter.x;
+  float qy = gy - planetCenter.y;
   float rho = length(vec2(qx, qy));
   float rd = rho - (1.3122 + r_rad);
   float ad = atan(qx, -qy) * 57.29578;
   float rf0 = rd + r_fsh;
   float rdf = clamp(rf0, -0.36, 0.18);
 
-  // Upper-left luminous blue-white glow cloud (exact 13x20 LUT basis, smoothly feathered on widescreen!)
+  // Upper-left luminous blue-white glow cloud (13x20 LUT basis + slow nebula advection)
   float gc_c = cos(r_rot);
   float gc_s = sin(r_rot);
   float wideCloud = mix(1.0, 0.62, smoothstep(0.72, 1.50, viewAspect));
-  float qx2 = (gx * wideCloud) * gc_c - gy * gc_s;
-  float qy2 = (gx * wideCloud) * gc_s + gy * gc_c;
+  float advX = 0.048 * sin(t * 0.44);
+  float advY = 0.038 * cos(t * 0.36);
+  float qx2 = (gx * wideCloud + advX) * gc_c - (gy + advY) * gc_s;
+  float qy2 = (gx * wideCloud + advX) * gc_s + (gy + advY) * gc_c;
 
   float gb[20];
   for (int j = 0; j < 20; j++) {
@@ -625,7 +636,6 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
       glVal += ga * rowSum;
     }
   }
-  // Soft organic lateral feathering so the glow cloud melts smoothly into deep space on 16:10 widescreen
   float cloudFeather = 1.0 - smoothstep(0.32, 0.56, abs(qx2)) * smoothstep(0.75, 1.45, viewAspect);
   float glc = clamp(r_glb * glVal * (0.20 + 0.80 * cloudFeather), 0.0, 1.0);
 
@@ -654,7 +664,7 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   gc += vec3(0.0387, 0.0324, 0.0181) * smoothstep(0.800, 0.837, glc);
   gc += vec3(0.1631, 0.0932, -0.0145) * smoothstep(0.837, 0.920, glc);
 
-  // Rainbow dispersion fringe along the planetary limb (exact 21-stop Clenshaw Chebyshev evaluation, O(2) active stops!)
+  // Rainbow dispersion fringe along the planetary limb (exact 21-stop Clenshaw Chebyshev evaluation)
   const float STOPS[21] = float[21](
     -0.360, -0.290, -0.225, -0.175, -0.140, -0.115, -0.095,
     -0.076, -0.058, -0.041, -0.024, -0.008,  0.008,  0.024,
@@ -668,7 +678,7 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   float segT = smoothstep(STOPS[seg], STOPS[seg + 1], rdf);
   vec3 fringec = mix(evalFringeStop(seg, xb), evalFringeStop(seg + 1, xb), segT);
 
-  // Dark sphere interior (exact 4x5 Chebyshev polynomial, softly vignetted on wide flanks)
+  // Dark sphere interior
   float ix = clamp(gx * 2.0, -1.0, 1.0);
   float iy = clamp(gy, -1.0, 1.0);
   float ia0 = 1.0, ia1 = ix, ia2 = 2.0 * ix * ia1 - ia0, ia3 = 2.0 * ix * ia2 - ia1;
@@ -688,13 +698,14 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   float wI = 1.0 - smoothstep(-0.36, -0.29, rd);
   col = mix(col, intc, wI);
 
-  // Fade outer widescreen flanks smoothly into deep space without cutting the planetary arc
   float outerFade = smoothstep(0.68, 1.08, abs(gx)) * smoothstep(0.14, 0.36, rd);
   col = mix(col, vec3(0.024, 0.030, 0.052), outerFade * 0.68);
 
   // Two crisp 4-pointed stars above the planetary limb
   float bsc = cos(r_srot);
   float bss = sin(r_srot);
+  vec3 starTint = mix(vec3(1.0, 0.95, 0.90), vec3(0.68, 0.92, 1.0), uHoverAsync * 0.65);
+  starTint = mix(starTint, vec3(1.0, 0.76, 0.44), uHoverX * 0.65);
 
   float bx = gx + 0.0032;
   float by = gy + 0.0006;
@@ -707,7 +718,7 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   float bspx = 0.62 * exp(-bya / 0.00075) * exp(-pow(bxa / (0.044 * r_sax), 1.3)) + 0.17 * exp(-bya / 0.0022) * exp(-pow(bxa / (0.022 * r_sax), 1.3));
   float bspy = 0.62 * exp(-bxa / 0.00075) * exp(-pow(bya / (0.050 * r_sax), 1.3)) + 0.17 * exp(-bxa / 0.0022) * exp(-pow(bya / (0.025 * r_sax), 1.3));
   col = mix(col, vec3(1.0, 0.985, 0.96), clamp((bcore * 0.84 + bglow * 0.50) * r_sbr, 0.0, 1.0));
-  col += vec3(1.0, 0.95, 0.90) * clamp((bspx + bspy + bhalo) * r_sbr, 0.0, 1.0);
+  col += starTint * clamp((bspx + bspy + bhalo) * r_sbr, 0.0, 1.0);
 
   float sx = gx - 0.0876;
   float sy = gy + 0.0844;
@@ -720,29 +731,28 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   float sspx = 0.60 * exp(-sya / 0.0008) * exp(-pow(sxa / (0.028 * r_sax), 1.3)) + 0.16 * exp(-sya / 0.0024) * exp(-pow(sxa / (0.012 * r_sax), 1.3));
   float sspy = 0.60 * exp(-sxa / 0.0008) * exp(-pow(sya / (0.030 * r_sax), 1.3)) + 0.16 * exp(-sxa / 0.0024) * exp(-pow(sya / (0.013 * r_sax), 1.3));
   col = mix(col, vec3(1.0, 0.985, 0.96), clamp((score * 0.88 + sglow * 0.50) * r_sbr, 0.0, 1.0));
-  col += vec3(1.0, 0.95, 0.90) * clamp((sspx + sspy + shalo) * r_sbr, 0.0, 1.0);
+  col += starTint * clamp((sspx + sspy + shalo) * r_sbr, 0.0, 1.0);
 
-  // 4-layer sparse stardust
+  // 4-layer celestial background stars gliding smoothly along Keplerian circular arcs around the planetary limb
   float prelum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  const float CS[4] = float[4](0.011, 0.020, 0.036, 0.066);
+  const float CS[4] = float[4](0.013, 0.022, 0.038, 0.068);
   const float OFF[4] = float[4](17.3, 51.1, 83.7, 127.9);
   const float MULT[4] = float[4](0.64, 0.74, 0.70, 0.56);
   const float RR0[4] = float[4](0.50, 0.68, 0.92, 1.22);
   const float RR1[4] = float[4](0.45, 0.60, 0.88, 1.18);
+  const float KSPEED[4] = float[4](0.105, 0.082, 0.060, 0.042);
 
   for (int k = 0; k < 4; k++) {
-    float cs = CS[k];
-    vec2 cc = floor(vec2(gx, gy) / cs);
-    vec2 cec = cc + OFF[k];
-    float ra = randCell(cec, 1.0);
-    float rb = randCell(cec, 2.0);
+    vec2 cec;
+    vec2 dpos;
+    float sdst;
+    evalKeplerOrbitCell(vec2(gx, gy), planetCenter, CS[k], KSPEED[k], t, OFF[k], cec, dpos, sdst);
+
     float rc = randCell(cec, 3.0);
     float rd_ = randCell(cec, 4.0);
     float rk = randCell(cec, 5.0);
-    float dpx = (cc.x + 0.25 + 0.5 * ra) * cs;
-    float dpy = (cc.y + 0.25 + 0.5 * rb) * cs;
-    float pqx = dpx + 0.7422;
-    float pqy = dpy - 1.2827;
+    float pqx = dpos.x - planetCenter.x;
+    float pqy = dpos.y - planetCenter.y;
     float prd = sqrt(pqx * pqx + pqy * pqy) - 1.3122;
     float pad = atan(pqx, -pqy) * 57.29578;
     float darkw = 1.0 - smoothstep(0.10, 0.28, prelum);
@@ -770,10 +780,10 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
       float dc_l = dot(dcol, vec3(0.2126, 0.7152, 0.0722));
       vec3 dcol3 = mix(dcol, vec3(dc_l), (1.0 - inw) * 0.62);
       vec3 dcol2 = mix(dcol3, bcol, wblue * 0.9);
-      float rr = (RR0[k] + rc * rc * RR1[k]) / 980.0;
-      float sdst = length(vec2(gx - dpx, gy - dpy));
-      float dotv = clamp((rr - sdst) / 0.00054, 0.0, 1.0);
-      col = mix(col, dcol2 * (0.80 + 0.20 * rk), dotv);
+      float tw = 0.82 + 0.18 * sin(t * (1.7 + rk * 2.1) + hc * 6.28);
+      float rr = (RR0[k] + rc * rc * RR1[k]) / 960.0;
+      float dotv = clamp((rr - sdst) / 0.00055, 0.0, 1.0);
+      col = mix(col, dcol2 * (0.80 + 0.20 * rk) * tw, dotv);
     }
   }
 
@@ -802,6 +812,7 @@ export const ECLIPSE_FRAG_SRC = wrapSceneFrag(
 
 // ============================================================================
 // SCENE 3 · 极光夜丘 (Aurora / Night Ridges)
+// Multi-phase propagating aurora ridge waves + drifting nocturnal mist + celestial arc stars
 // ============================================================================
 const AURORA_SCENE_BODY = `
 vec3 sampleSkyGrad(float f) {
@@ -842,34 +853,40 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   float gx = g.x;
   float gy = g.y;
 
-  // Slow 60fps breathing evolution: mist drift & rolling crest undulation
-  float r_hs    = 0.14 * sin(t * 0.15);
-  float r_hk    = 0.12 * cos(t * 0.13 + 0.6);
-  float r_glb   = 1.00 + 0.05 * sin(t * 0.21);
-  float r_shift = 0.042 * sin(t * 0.14);
-  float r_h3    = 1.0 + 0.09 * sin(t * 0.21);
-  float r_h2    = 1.0 + 0.10 * sin(t * 0.18 + 1.5);
-  float r_h1    = 1.0 + 0.12 * sin(t * 0.24 + 2.9);
-  float r_y3    = 0.018 * sin(t * 0.19 + 0.4);
-  float r_y2    = 0.020 * cos(t * 0.16 + 1.1);
-  float r_y1    = 0.014 * sin(t * 0.22 + 2.2);
-  float r_mist  = 0.070 * sin(t * 0.17);
-  float r_srot  = 0.07 * sin(t * 0.15);
-  float r_sarm  = 1.0 + 0.06 * sin(t * 0.25);
-  float r_diag  = 0.72 + 0.15 * sin(t * 0.32);
-  float r_sax   = 1.0 + 0.08 * sin(t * 0.39);
-  float r_sbr   = 0.98 + 0.07 * cos(t * 0.48);
+  // Visible multi-phase aurora curtain propagation + drifting mist pools + star scintillation
+  float r_hs    = 0.24 * sin(t * 0.34);
+  float r_hk    = 0.22 * cos(t * 0.30 + 0.6);
+  float r_glb   = 1.00 + 0.08 * sin(t * 0.48);
+  float r_shift = 0.080 * sin(t * 0.36);
+  float r_h3    = 1.0 + 0.16 * sin(t * 0.52);
+  float r_h2    = 1.0 + 0.18 * sin(t * 0.44 + 1.5);
+  float r_h1    = 1.0 + 0.20 * sin(t * 0.58 + 2.9);
+  float r_y3    = 0.032 * sin(t * 0.46 + 0.4);
+  float r_y2    = 0.036 * cos(t * 0.40 + 1.1);
+  float r_y1    = 0.026 * sin(t * 0.54 + 2.2);
+  float r_mist  = 0.140 * sin(t * 0.44) + 0.045 * cos(t * 0.29);
 
-  // Widescreen-safe smooth horizontal mapping so hills sweep organically across 1440px without quartic blowup
+  float hoverBoost = 1.0 + 0.18 * (uHoverAsync + uHoverX);
+  float r_srot  = 0.16 * sin(t * 0.68);
+  float r_sarm  = 1.0 + 0.10 * sin(t * 0.72);
+  float r_diag  = (0.72 + 0.28 * sin(t * 1.25)) * hoverBoost;
+  float r_sax   = (1.0 + 0.16 * sin(t * 1.08)) * hoverBoost;
+  float r_sbr   = (0.98 + 0.15 * cos(t * 1.52)) * hoverBoost;
+
+  // Widescreen-safe smooth horizontal mapping
   float wideFactor = mix(1.0, 0.56, smoothstep(0.85, 1.55, viewAspect));
   float gxW = gx * wideFactor;
   float hx = clamp((gxW + r_shift), -0.56, 0.56);
   float xc = clamp(hx, -0.5, 0.25);
 
-  // 3 rolling aurora ridges
-  float h3 = 0.354 + r_y3 + (1.206 * hx * hx * hx * hx + 0.879 * hx * hx * hx - 0.051 * hx * hx - 0.48 * hx) * r_h3;
-  float h2 = 0.068 + r_y2 + (((0.631 * xc + 1.383) * xc + 0.446) * xc) * r_h2;
-  float h1 = -0.125 + r_y1 + 0.109 * r_h1 * exp(-pow(abs(hx - 0.118) / 0.132, 2.0));
+  // 3 rolling aurora ridges with distinct travelling harmonic phase waves
+  float wave3 = 0.026 * sin(hx * 7.2 - t * 0.96) + 0.011 * cos(hx * 12.4 + t * 0.68);
+  float wave2 = 0.022 * sin(hx * 8.6 + t * 0.78) + 0.009 * cos(hx * 13.8 - t * 0.60);
+  float wave1 = 0.017 * cos(hx * 10.5 - t * 1.12);
+
+  float h3 = 0.354 + r_y3 + wave3 + (1.206 * hx * hx * hx * hx + 0.879 * hx * hx * hx - 0.051 * hx * hx - 0.48 * hx) * r_h3;
+  float h2 = 0.068 + r_y2 + wave2 + (((0.631 * xc + 1.383) * xc + 0.446) * xc) * r_h2;
+  float h1 = -0.125 + r_y1 + wave1 + 0.109 * r_h1 * exp(-pow(abs(hx - 0.118) / 0.132, 2.0));
 
   // Nocturnal blue mist sky (5 light pools + crest glow)
   float fb = 0.138 - 0.007 * gxW + 0.011 * gy;
@@ -919,7 +936,6 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   float gate1 = smoothstep(0.083, 0.128, hx) * smoothstep(0.0, 0.01, T1);
   float c1 = smoothstep(-0.042, 0.041, d1) * (1.0 - smoothstep(T1 - 0.087, T1, d1)) * gate1;
 
-  // Stack translucent hills front to back
   float C23 = c2 * (1.0 - c3);
   float C13 = c1 * (1.0 - c3) * (1.0 - c2);
   float cov = 1.0 - (1.0 - c3) * (1.0 - c2) * (1.0 - c1);
@@ -945,30 +961,32 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   float score = exp(-pow(sr / 0.02, 2.0));
   float sglow = exp(-pow(sr / 0.032, 2.0));
 
-  col = mix(col, vec3(1.0, 0.60, 0.36), clamp(shalo * 0.95 * r_sbr, 0.0, 1.0));
-  col = mix(col, vec3(1.0, 0.74, 0.44), clamp(sray * 1.2 * r_sbr, 0.0, 1.0));
+  vec3 haloTint = mix(vec3(1.0, 0.60, 0.36), vec3(0.45, 0.86, 1.0), uHoverAsync * 0.6);
+  vec3 rayTint  = mix(vec3(1.0, 0.74, 0.44), vec3(0.70, 0.94, 1.0), uHoverAsync * 0.6);
+  col = mix(col, haloTint, clamp(shalo * 0.95 * r_sbr, 0.0, 1.0));
+  col = mix(col, rayTint, clamp(sray * 1.2 * r_sbr, 0.0, 1.0));
   col = mix(col, vec3(1.0, 1.0, 1.0), clamp((score * 1.2 + sglow * 0.38) * r_sbr, 0.0, 1.0));
 
-  // 4-layer micro-dust
+  // 4-layer celestial background stars drifting slowly along polar zenith arcs
   float prelum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  const float CS[4] = float[4](0.011, 0.020, 0.036, 0.066);
+  vec2 zenithPole = vec2(0.05, -0.82);
+  const float CS[4] = float[4](0.013, 0.022, 0.038, 0.068);
   const float OFF[4] = float[4](17.3, 51.1, 83.7, 127.9);
   const float MULT[4] = float[4](0.62, 0.72, 0.68, 0.55);
   const float RR0[4] = float[4](0.45, 0.62, 0.85, 1.12);
   const float RR1[4] = float[4](0.40, 0.55, 0.82, 1.08);
+  const float KSPEED[4] = float[4](0.074, 0.058, 0.044, 0.032);
 
   for (int k = 0; k < 4; k++) {
-    float cs = CS[k];
-    vec2 cc = floor(vec2(gx, gy) / cs);
-    vec2 ch = cc + OFF[k];
-    float ra = randCell(ch, 1.0);
-    float rb = randCell(ch, 2.0);
+    vec2 ch;
+    vec2 dpos;
+    float sdst;
+    evalKeplerOrbitCell(vec2(gx, gy), zenithPole, CS[k], KSPEED[k], t, OFF[k], ch, dpos, sdst);
+
     float rc = randCell(ch, 3.0);
     float rk = randCell(ch, 4.0);
-    float dpx = (cc.x + 0.25 + 0.5 * ra) * cs;
-    float dpy = (cc.y + 0.25 + 0.5 * rb) * cs;
     float dark = 1.0 - smoothstep(0.14, 0.30, prelum);
-    float dens = (0.13 + 2.6 * smoothstep(0.13, 0.72, prelum)) * (1.0 + 0.35 * dark);
+    float dens = (0.14 + 2.6 * smoothstep(0.13, 0.72, prelum)) * (1.0 + 0.35 * dark);
 
     if (randCell(ch, 5.0) < dens * MULT[k]) {
       float cat = randCell(ch, 6.0);
@@ -977,10 +995,10 @@ vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
                 : cat < 0.74 ? vec3(1.0, 0.706, 0.525)
                 : cat < 0.88 ? vec3(1.0, 0.776, 0.816)
                 : vec3(0.824, 0.925, 1.0);
+      float tw = 0.80 + 0.20 * sin(t * (1.8 + rk * 2.2) + cat * 6.28);
       float rr = (RR0[k] + rc * rc * RR1[k]) / 680.0;
-      float sdst = length(vec2(gx - dpx, gy - dpy));
       float dotv = clamp((rr - sdst) / 0.0008, 0.0, 1.0);
-      col = mix(col, dcol * (0.86 + 0.14 * rk), dotv * (0.52 + 0.34 * rk));
+      col = mix(col, dcol * (0.86 + 0.14 * rk) * tw, dotv * (0.52 + 0.34 * rk));
     }
   }
 
@@ -1007,38 +1025,42 @@ export const AURORA_FRAG_SRC = wrapSceneFrag(
 
 // ============================================================================
 // SCENE 4 · 棱镜丝绸 (Prism / Silk Light Bands)
+// Visible silk light rotation + caustic wave shear + inclined celestial stardust tracks
 // ============================================================================
 const PRISM_SCENE_BODY = `
 vec3 evalOpticalScene(vec2 g, vec2 uv, float viewAspect, float t) {
   float gx = g.x;
   float gy = g.y;
 
-  // Slow 60fps breathing evolution: subtle light-field rotation & luminous drift
-  float r_hs    = 0.14 * sin(t * 0.16);
-  float r_glb   = 1.00 + 0.05 * sin(t * 0.24);
-  float r_shift = 0.040 * sin(t * 0.17 + 0.6);
-  float r_rot   = -0.06 + 0.085 * sin(t * 0.14);
-  float r_srot  = 0.07 * cos(t * 0.18);
-  float r_sarm  = 1.0 + 0.06 * sin(t * 0.26);
-  float r_diag  = 0.72 + 0.18 * cos(t * 0.31);
-  float r_sax   = 1.0 + 0.08 * sin(t * 0.41);
-  float r_sbr   = 0.98 + 0.08 * sin(t * 0.50);
+  // Poised visible light-field rotation, caustic shearing, and spectral shimmer
+  float r_hs    = t * 0.14 + 0.18 * sin(t * 0.38);
+  float r_glb   = 1.00 + 0.09 * sin(t * 0.62);
+  float r_shift = 0.080 * sin(t * 0.44 + 0.4);
+  float r_rot   = -0.06 + 0.18 * sin(t * 0.40);
 
-  // Gently widen diagonal caustics on desktop widescreen so silk light sweeps across the frame
+  float hoverBoost = 1.0 + 0.18 * (uHoverAsync + uHoverX);
+  float r_srot  = t * 0.11 + 0.14 * cos(t * 0.76);
+  float r_sarm  = 1.0 + 0.09 * sin(t * 0.74);
+  float r_diag  = (0.72 + 0.26 * cos(t * 1.18)) * hoverBoost;
+  float r_sax   = (1.0 + 0.16 * sin(t * 1.06)) * hoverBoost;
+  float r_sbr   = (0.98 + 0.16 * sin(t * 1.44)) * hoverBoost;
+
   float xScale = mix(1.0, 0.76, smoothstep(0.90, 1.55, viewAspect));
   float gxs = gx * xScale;
 
   float rc = cos(r_rot);
   float rs = sin(r_rot);
-  float bx = (gxs + r_shift) * rc - gy * rs;
-  float by = (gxs + r_shift) * rs + gy * rc;
+  float bx0 = (gxs + r_shift) * rc - gy * rs;
+  float by0 = (gxs + r_shift) * rs + gy * rc;
+  // Gentle silk caustic wave shearing
+  float bx = bx0 + 0.024 * sin(by0 * 5.0 - t * 0.88);
+  float by = by0 + 0.020 * cos(bx0 * 4.6 + t * 0.74);
 
   // Deep indigo-obsidian canvas + exact 39 oblique prismatic silk Gaussian splats
   vec3 col = vec3(0.115, 0.120, 0.145) + vec3(-0.015, -0.014, -0.024) * bx + vec3(0.002, -0.003, -0.008) * by;
 ${PRISM_SPLAT_GLSL}
   col = spinCol(clamp(col * r_glb, 0.0, 1.0), r_hs);
 
-  // Subtle dark indigo vignette on outer widescreen wings so canvas converges into #06080E
   float wingDark = smoothstep(0.58, 1.12, length(vec2(gx * 0.78, gy * 0.92)));
   col = mix(col, vec3(0.024, 0.031, 0.055), wingDark * 0.65);
 
@@ -1060,21 +1082,28 @@ ${PRISM_SPLAT_GLSL}
   float sdia = exp(-pow(abs(sd1) / 0.0012, 1.3)) * exp(-pow(abs(sd2) / (0.04 * r_sax), 1.5))
              + exp(-pow(abs(sd2) / 0.0012, 1.3)) * exp(-pow(abs(sd1) / (0.04 * r_sax), 1.5));
   float sray = clamp(shx + shy + 0.7 * r_diag * sdia, 0.0, 1.2);
-  col = mix(col, vec3(1.0, 0.72, 0.50), clamp(shalo * 0.55 * r_sbr, 0.0, 1.0));
-  col = mix(col, vec3(1.0, 0.86, 0.68), clamp(sray * 0.95 * r_sbr, 0.0, 1.0));
+
+  vec3 haloTint = mix(vec3(1.0, 0.72, 0.50), vec3(0.55, 0.88, 1.0), uHoverAsync * 0.65);
+  vec3 rayTint  = mix(vec3(1.0, 0.86, 0.68), vec3(0.75, 0.94, 1.0), uHoverAsync * 0.65);
+  col = mix(col, haloTint, clamp(shalo * 0.55 * r_sbr, 0.0, 1.0));
+  col = mix(col, rayTint, clamp(sray * 0.95 * r_sbr, 0.0, 1.0));
   col = mix(col, vec3(1.0, 0.99, 0.97), clamp((score * 1.1 + sglow * 0.65) * r_sbr, 0.0, 1.0));
 
-  // 4-layer colorful stardust
+  // 4-layer colorful stardust cruising slowly along inclined celestial tracks (multi-layer parallax velocities)
   float prelum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  const float CS[4] = float[4](0.011, 0.020, 0.036, 0.066);
+  vec2 trackDir = vec2(0.875, 0.484);
+  const float CS[4] = float[4](0.012, 0.021, 0.036, 0.066);
   const float OFF[4] = float[4](17.3, 51.1, 83.7, 127.9);
   const float MULT[4] = float[4](0.60, 0.70, 0.68, 0.55);
   const float RR0[4] = float[4](0.45, 0.62, 0.85, 1.12);
   const float RR1[4] = float[4](0.40, 0.55, 0.82, 1.08);
+  const float VEL[4] = float[4](0.048, 0.034, 0.022, 0.013);
 
   for (int k = 0; k < 4; k++) {
     float cs = CS[k];
-    vec2 cc = floor(vec2(gx, gy) / cs);
+    vec2 drift = trackDir * (t * VEL[k]);
+    vec2 gp = vec2(gx, gy) - drift;
+    vec2 cc = floor(gp / cs);
     vec2 ch = cc + OFF[k];
     float ra = randCell(ch, 1.0);
     float rb = randCell(ch, 2.0);
@@ -1094,10 +1123,11 @@ ${PRISM_SPLAT_GLSL}
                 : cat < 0.88 ? vec3(1.0, 0.714, 0.769)
                 : cat < 0.95 ? vec3(0.722, 0.941, 0.627)
                 : vec3(0.624, 0.706, 1.0);
-      float rr = (RR0[k] + rc * rc * RR1[k]) / 900.0;
-      float sdst = length(vec2(gx - dpx, gy - dpy));
+      float tw = 0.80 + 0.20 * sin(t * (1.9 + rk * 2.1) + cat * 6.28);
+      float rr = (RR0[k] + rc * rc * RR1[k]) / 880.0;
+      float sdst = length(gp - vec2(dpx, dpy));
       float dotv = clamp((rr - sdst) / 0.0008, 0.0, 1.0);
-      col = mix(col, dcol * (0.84 + 0.16 * rk), dotv * (0.70 + 0.30 * rk));
+      col = mix(col, dcol * (0.84 + 0.16 * rk) * tw, dotv * (0.70 + 0.30 * rk));
     }
   }
 
@@ -1130,13 +1160,13 @@ export const SCENE_FRAG_SOURCES: Record<OpticalSceneId, string> = {
 };
 
 // ============================================================================
-// 3D HELICAL MICRO-STARFIELD ORBITING THE 1PX OPTICAL BEAM
+// 3D KEPLERIAN HELICAL MICRO-STARFIELD ORBITING THE 1PX OPTICAL BEAM
 // Unified 90-degree Co-Rotation via the EXACT same `uBeamAngle` + `activePivot`
 // ============================================================================
 export const HELIX_STAR_VERT_SRC = `#version 300 es
 precision highp float;
 
-// aHelix: x=basePhase(0..2pi), y=axisPos(-1..1), z=radius(isotropic), w=orbitSpeed(rad/s)
+// aHelix: x=basePhase(0..2pi), y=axisPos(-1..1), z=radius(isotropic), w=keplerOmega(rad/s, ~r^-1.5)
 layout(location = 0) in vec4 aHelix;
 // aStyle: x=sizePx(1.0..2.2), y=tint(0..1), z=twinklePhase, w=axialDrift
 layout(location = 1) in vec4 aStyle;
@@ -1175,25 +1205,23 @@ void main() {
   // Span along the beam adapts seamlessly between vertical viewport height and horizontal viewport width
   float axisSpan = mix(0.62, max(0.62, 0.58 * viewAspect), rotBlend);
   float rawAxis = aHelix.y * axisSpan + uTime * aStyle.w;
-  // Seamless wrap along [-axisSpan, +axisSpan]
   float axialPos = mod(rawAxis + axisSpan, 2.0 * axisSpan) - axisSpan;
 
-  // 3D Cylindrical Helix around the 1px optical beam axis:
-  // (r * cos(theta), z_along_beam, r * sin(theta))
-  // Twist couples axial position to angle so micro-stars trace organic double-helix ribbons!
-  float helixTwist = 5.4;
-  float radius = aHelix.z * mix(1.0, 0.84, rotBlend * (1.0 - uMorphPulse));
-  float theta = aHelix.x + uTime * aHelix.w + axialPos * helixTwist + uMorphPulse * 0.85;
+  // 3D Cylindrical Keplerian Helix around the 1px optical beam axis:
+  // (r * cos(theta), z_along_beam, r * sin(theta)) with inner orbits visibly faster than outer orbits!
+  float helixTwist = 5.6;
+  float radius = aHelix.z * mix(1.0, 0.86, rotBlend * (1.0 - uMorphPulse));
+  float theta = aHelix.x + uTime * aHelix.w + axialPos * helixTwist + uMorphPulse * 0.95;
 
   float localX = radius * cos(theta);
   float localZ = radius * sin(theta);
   float localY = axialPos;
 
-  // True 3D perspective depth foreshortening (front stars brighter/sharper, back stars softer)
-  float depthNorm = clamp(localZ / max(0.06, radius), -1.0, 1.0); // -1 behind beam, +1 in front
-  float persp = 1.0 / (1.0 - localZ * 0.52);
+  // Crisp 3D cylindrical depth foreshortening (front-of-beam bright & sharp, back-of-beam soft & dim)
+  float depthNorm = clamp(localZ / max(0.04, radius), -1.0, 1.0); // -1 behind beam, +1 in front
+  float persp = 1.0 / (1.0 - localZ * 0.62);
   float projX = localX * persp;
-  float projY = localY * (0.95 + 0.05 * persp);
+  float projY = localY * (0.94 + 0.06 * persp);
 
   // Exact clockwise 2D rotation by +uBeamAngle around activePivot (inverse of fragment invRot!)
   float ca = cos(uBeamAngle);
@@ -1210,27 +1238,27 @@ void main() {
   );
   gl_Position = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
 
-  // Ultra-fine crisp pinpoint sizing: 1.0px..2.2px visible core (+ delicate sub-pixel Airy AA envelope)
-  float depthScale = 0.84 + 0.28 * (depthNorm * 0.5 + 0.5);
-  gl_PointSize = clamp(aStyle.x * 2.15 * depthScale * uDpr, 1.8, 6.4);
+  // Ultra-fine crisp pinpoint sizing: 1.0px..2.2px visible core with distinct front/back 3D depth sizing
+  float depthScale = 0.76 + 0.40 * (depthNorm * 0.5 + 0.5);
+  gl_PointSize = clamp(aStyle.x * 2.2 * depthScale * uDpr, 1.8, 6.6);
 
-  // Gentle independent scintillation + front/back 3D cylindrical depth brightness
-  float twinkle = 0.72 + 0.28 * sin(uTime * (1.35 + aHelix.w * 2.4) + aStyle.z);
-  float depthBright = 0.36 + 0.64 * smoothstep(-1.0, 1.0, depthNorm);
+  // Scintillation + unmistakable 3D cylindrical depth brightness (front bright, back softly dimmed behind beam)
+  float twinkle = 0.74 + 0.26 * sin(uTime * (1.85 + abs(aHelix.w) * 1.9) + aStyle.z);
+  float depthBright = 0.24 + 0.76 * smoothstep(-1.0, 1.0, depthNorm);
 
-  // Radial falloff so stars concentrate delicately around the 1px beam and keep card text 100% legible
-  float radialFade = exp(-pow(abs(projX) / 0.24, 1.55)) * 0.78 + 0.22 * exp(-pow(abs(projX) / 0.50, 2.0));
-  float endFade = 1.0 - smoothstep(axisSpan * 0.82, axisSpan, abs(axialPos));
-  float quietDim = mix(1.0, 0.48, uQuiet);
+  // Exponential radial falloff so micro-stars concentrate around the 1px beam & cards stay 100% legible
+  float radialFade = exp(-pow(abs(projX) / 0.25, 1.52)) * 0.78 + 0.22 * exp(-pow(abs(projX) / 0.52, 2.0));
+  float endFade = 1.0 - smoothstep(axisSpan * 0.84, axisSpan, abs(axialPos));
+  float quietDim = mix(1.0, 0.52, uQuiet);
   float morphBoost = 1.0 + 0.28 * uMorphPulse;
 
-  vAlpha = clamp(starPresence * depthBright * twinkle * radialFade * endFade * quietDim * morphBoost * 0.92, 0.0, 1.0);
+  vAlpha = clamp(starPresence * depthBright * twinkle * radialFade * endFade * quietDim * morphBoost * 0.96, 0.0, 1.0);
 
   // Palette-harmonized micro-star tint (warm-white / ice-cyan / restrained amber)
   float tn = aStyle.y;
-  vec3 warmWhite = vec3(1.00, 0.96, 0.90);
-  vec3 iceCyan   = vec3(0.45, 0.88, 1.00);
-  vec3 softAmber = vec3(1.00, 0.64, 0.34);
+  vec3 warmWhite  = vec3(1.00, 0.96, 0.90);
+  vec3 iceCyan    = vec3(0.45, 0.88, 1.00);
+  vec3 softAmber  = vec3(1.00, 0.64, 0.34);
   vec3 starSilver = vec3(0.88, 0.95, 1.00);
 
   vec3 refStar = tn < 0.42 ? warmWhite
@@ -1238,7 +1266,6 @@ void main() {
                : tn < 0.88 ? starSilver
                : softAmber;
 
-  // Subtle harmony nudge for Scene 3 (aurora mint-cyan) in reference mode
   if (uSceneIndex > 1.5 && uSceneIndex < 2.5 && tn >= 0.42 && tn < 0.72) {
     refStar = mix(iceCyan, vec3(0.62, 0.95, 0.78), 0.48);
   }

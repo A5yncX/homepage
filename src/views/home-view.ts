@@ -70,12 +70,12 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
                 type="button"
                 class="ax-brand-part ax-brand-part--async"
                 data-backdrop="async"
-                aria-label="Async — Ryuichi Sakamoto liquid monochrome reveal"
+                aria-label="Async — Ryuichi Sakamoto (2017)"
               >Async</button><button
                 type="button"
                 class="ax-brand-part ax-brand-part--x"
                 data-backdrop="x"
-                aria-label="X — Axion by Sakuzyo liquid cover reveal"
+                aria-label="X — Axion / Sakuzyo"
               >X</button>
             </span>
             ${renderRightBracketSvg('ax-bracket-svg')}
@@ -166,6 +166,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
               <button type="button" class="ax-bg-chip" data-bg-scene="eclipse" aria-pressed="false">2 暗星日蚀</button>
               <button type="button" class="ax-bg-chip" data-bg-scene="aurora" aria-pressed="false">3 极光夜丘</button>
               <button type="button" class="ax-bg-chip" data-bg-scene="prism" aria-pressed="false">4 棱镜丝绸</button>
+              <button type="button" class="ax-bg-chip ax-bg-chip--random" data-bg-random title="随机切换场景">随机重抽</button>
             </div>
             <div class="ax-bg-hud-row ax-bg-hud-row--meta">
               <div class="ax-bg-hud-seg" role="group" aria-label="Color convergence palette">
@@ -377,6 +378,11 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
       fluidStage.setScene(scene, instant);
       syncBgHudButtons();
     },
+    randomizeScene: () => {
+      const next = fluidStage.randomizeScene();
+      syncBgHudButtons();
+      return next;
+    },
     setPalette: (palette: OpticalPaletteId, instant = false) => {
       fluidStage.setPalette(palette, instant);
       syncBgHudButtons();
@@ -423,7 +429,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
     }
     heroRoot.setAttribute('data-active-backdrop', mode);
     captionEl.textContent =
-      mode === 'async' ? 'ASYNC // RYUICHI SAKAMOTO' : 'X // AXION — SAKUZYO';
+      mode === 'async' ? 'ASYNC — RYUICHI SAKAMOTO (2017)' : 'X — AXION / SAKUZYO';
   };
 
   const onAsyncEnter = () => setBackdrop('async');
@@ -473,6 +479,12 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
     const bgSceneBtn = target.closest<HTMLButtonElement>('[data-bg-scene]');
     if (bgSceneBtn && bgSceneBtn.dataset.bgScene) {
       fluidStage.setScene(bgSceneBtn.dataset.bgScene as OpticalSceneId);
+      syncBgHudButtons();
+      return;
+    }
+
+    if (target.closest('[data-bg-random]')) {
+      fluidStage.randomizeScene();
       syncBgHudButtons();
       return;
     }

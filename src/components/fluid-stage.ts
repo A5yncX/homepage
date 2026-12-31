@@ -1,19 +1,20 @@
 /**
- * ASYNCX Full-Viewport WebGL2 Optical Convergence + 3D Helical Micro-Starfield Controller
+ * ASYNCX Full-Viewport WebGL2 Optical Convergence + 3D Keplerian Helical Micro-Starfield Controller (v2.1)
  *
  * Features:
- *  - 4 Switchable WebGL2 GLSL Procedural Optical Scenes (60fps slow breathing evolution, zero css-doodle):
+ *  - 4 Switchable WebGL2 GLSL Procedural Optical Scenes with poised astronomical Keplerian motion:
  *      1. `egg`     · 光卵色散 (Chromatic Halo)
  *      2. `eclipse` · 暗星日蚀 (Planetary Limb)
  *      3. `aurora`  · 极光夜丘 (Night Ridges)
  *      4. `prism`   · 棱镜丝绸 (Silk Light Bands)
- *  - Built-in 2-mode Tone Convergence (`reference` 原版克制虹晕 <-> `tron` 收束冰蓝暗夜)
- *  - Dedicated 3D Helical Micro-Starfield (`540` crisp 1.0-2.2px pinpoints orbiting the 1px optical beam)
+ *  - Random starting scene per load (using `sessionStorage` to avoid repeating the exact same scene twice in a row)
+ *    plus `randomizeScene()` for the HUD `随机重抽` button.
+ *  - Built-in 2-mode Tone Convergence (`reference` 原版克制虹晕 <-> `tron` 收束冰蓝暗夜).
+ *  - Dedicated 3D Keplerian Helical Micro-Starfield (`540` crisp 1.0-2.2px pinpoints orbiting the 1px optical beam
+ *    with differential Keplerian angular speed `omega ~ r^-1.5` and 3D front/back depth).
  *  - Unified 90-degree World-Space Rotation (`uBeamAngle`: 0 -> PI/2) locking BOTH the optical field AND
- *    the entire 3D helical starfield + 1px optical axis in 1:1 lockstep with Thread <-> Tape cards
- *  - Preserves Page 1 [Async] / [X] liquid ripple texture reveal + mouse parallax
- *  - Performance hardened: DPR <= 1.5, hidden-tab rAF suspension, prefers-reduced-motion static fallback,
- *    optional deterministic `?t=N` freeze harness, and offline data-URI media texture support.
+ *    the entire 3D helical starfield + 1px optical axis in 1:1 lockstep with Thread <-> Tape cards.
+ *  - Pure optical Page 1 hover micro-shimmer (`uHoverAsync` / `uHoverX`) — ZERO full-screen hover images!
  */
 
 import {
@@ -34,7 +35,8 @@ export type { OpticalPaletteId, OpticalSceneId };
 
 const MAX_DPR = 1.5;
 const STAR_COUNT = 540;
-const SCENE_ORDER: OpticalSceneId[] = ['egg', 'eclipse', 'aurora', 'prism'];
+export const SCENE_ORDER: readonly OpticalSceneId[] = ['egg', 'eclipse', 'aurora', 'prism'] as const;
+const LAST_SCENE_STORAGE_KEY = 'ax_last_optical_scene';
 
 interface SceneProgramBundle {
   program: WebGLProgram;
@@ -46,6 +48,33 @@ interface StarProgramBundle {
   vao: WebGLVertexArrayObject;
   vbo: WebGLBuffer;
   uniforms: Record<string, WebGLUniformLocation | null>;
+}
+
+function readLastScene(): OpticalSceneId | null {
+  try {
+    const raw = window.sessionStorage.getItem(LAST_SCENE_STORAGE_KEY);
+    if (raw && (SCENE_ORDER as readonly string[]).includes(raw)) {
+      return raw as OpticalSceneId;
+    }
+  } catch {
+    // Ignore restricted storage contexts (e.g. strict file:// sandboxes)
+  }
+  return null;
+}
+
+function writeLastScene(scene: OpticalSceneId): void {
+  try {
+    window.sessionStorage.setItem(LAST_SCENE_STORAGE_KEY, scene);
+  } catch {
+    // Ignore restricted storage contexts
+  }
+}
+
+function pickRandomScene(exclude?: OpticalSceneId | null): OpticalSceneId {
+  const pool = exclude ? SCENE_ORDER.filter((s) => s !== exclude) : [...SCENE_ORDER];
+  const chosen = pool[Math.floor(Math.random() * pool.length)] ?? 'egg';
+  writeLastScene(chosen);
+  return chosen;
 }
 
 function mulberry32(seed: number): () => number {
@@ -61,7 +90,7 @@ function mulberry32(seed: number): () => number {
 
 function buildHelixStarVertexData(count: number): Float32Array {
   const rand = mulberry32(20261231);
-  // 8 floats per star: [phase, axisPos, radius, orbitSpeed, sizePx, tint, twinklePhase, axialDrift]
+  // 8 floats per star: [phase, axisPos, radius, keplerOmega, sizePx, tint, twinklePhase, axialDrift]
   const data = new Float32Array(count * 8);
 
   for (let i = 0; i < count; i++) {
@@ -75,18 +104,20 @@ function buildHelixStarVertexData(count: number): Float32Array {
       : (strand * Math.PI * 2) / 3 + (rand() - 0.5) * 0.78;
     const axisPos = rand() * 2 - 1; // [-1..1] along beam
     const radius = isHalo
-      ? 0.08 + Math.pow(rand(), 1.45) * 0.34
-      : 0.011 + Math.pow(rand(), 2.25) * 0.165;
+      ? 0.085 + Math.pow(rand(), 1.45) * 0.34
+      : 0.014 + Math.pow(rand(), 2.10) * 0.165;
 
-    // Gentle orbital precession (inner strands slightly quicker, outer stars serenely slow)
+    // True Keplerian differential orbital angular velocity: omega ~ r^(-1.5)
+    // Inner stars (~0.9..1.55 rad/s) clearly spiral faster than mid (~0.4..0.75 rad/s) and outer (~0.15..0.32 rad/s)
     const dir = strand === 1 ? -1 : 1;
-    const orbitSpeed = dir * (0.14 + (1 - Math.min(1, radius / 0.35)) * 0.24 + rand() * 0.08);
+    const rawKepler = 0.0165 / Math.pow(Math.max(radius, 0.042), 1.5);
+    const orbitSpeed = dir * Math.max(0.15, Math.min(1.55, rawKepler)) * (0.88 + rand() * 0.24);
 
     // Crisp 1.0px..2.2px logical pinpoint sizes
-    const sizePx = 1.0 + Math.pow(rand(), 1.7) * 1.2;
+    const sizePx = 1.0 + Math.pow(rand(), 1.65) * 1.2;
     const tint = rand();
     const twinklePhase = rand() * Math.PI * 2;
-    const axialDrift = (rand() > 0.35 ? -1 : 1) * (0.010 + rand() * 0.024);
+    const axialDrift = (rand() > 0.35 ? -1 : 1) * (0.026 + rand() * 0.040);
 
     data[off + 0] = basePhase;
     data[off + 1] = axisPos;
@@ -163,13 +194,6 @@ const SCENE_UNIFORM_NAMES = [
   'uMouse',
   'uHoverAsync',
   'uHoverX',
-  'uRipple',
-  'uHasTexAsync',
-  'uHasTexX',
-  'uAspectAsync',
-  'uAspectX',
-  'uTexAsync',
-  'uTexX',
   'uEclipseLut',
 ] as const;
 
@@ -195,13 +219,7 @@ export class FluidStageController {
   private scenePrograms = new Map<OpticalSceneId, SceneProgramBundle>();
   private starBundle: StarProgramBundle | null = null;
   private quadVao: WebGLVertexArrayObject | null = null;
-  private texAsync: WebGLTexture | null = null;
-  private texX: WebGLTexture | null = null;
   private texEclipseLut: WebGLTexture | null = null;
-  private hasTexAsync = 0;
-  private hasTexX = 0;
-  private aspectAsync = 1.6;
-  private aspectX = 1.5;
 
   private shaderErrors: string[] = [];
   private rafId = 0;
@@ -242,17 +260,16 @@ export class FluidStageController {
   private curPivotX = 0.5;
   private curPivotY = 0.5;
 
+  // Whisper-quiet Page 1 hover micro optical tint shimmer (NO full-screen image!)
   private curHoverAsync = 0;
   private targetHoverAsync = 0;
   private curHoverX = 0;
   private targetHoverX = 0;
-  private curRipple = 0;
 
   private curMouseX = 0.5;
   private curMouseY = 0.5;
   private targetMouseX = 0.5;
   private targetMouseY = 0.5;
-  private pointerEnergy = 0;
 
   private cleanupFns: Array<() => void> = [];
 
@@ -262,13 +279,25 @@ export class FluidStageController {
     this.curReveal = startHidden && !this.reducedMotion ? 0 : 1;
     this.targetReveal = this.curReveal;
 
-    // Optional deterministic URL query params for scene, palette, and frozen time (?t=N)
+    // Default to picking one of the 4 scenes at random (never repeating twice in a row via sessionStorage),
+    // unless an explicit `?scene=...` URL param overrides it for deterministic inspection.
     const params = new URLSearchParams(window.location.search);
     const sceneParam = (params.get('scene') || '').toLowerCase();
-    if (sceneParam === '1' || sceneParam === 'egg') this.activeScene = 'egg';
-    else if (sceneParam === '2' || sceneParam === 'eclipse') this.activeScene = 'eclipse';
-    else if (sceneParam === '3' || sceneParam === 'aurora') this.activeScene = 'aurora';
-    else if (sceneParam === '4' || sceneParam === 'prism') this.activeScene = 'prism';
+    if (sceneParam === '1' || sceneParam === 'egg') {
+      this.activeScene = 'egg';
+      writeLastScene('egg');
+    } else if (sceneParam === '2' || sceneParam === 'eclipse') {
+      this.activeScene = 'eclipse';
+      writeLastScene('eclipse');
+    } else if (sceneParam === '3' || sceneParam === 'aurora') {
+      this.activeScene = 'aurora';
+      writeLastScene('aurora');
+    } else if (sceneParam === '4' || sceneParam === 'prism') {
+      this.activeScene = 'prism';
+      writeLastScene('prism');
+    } else {
+      this.activeScene = pickRandomScene(readLastScene());
+    }
 
     const palParam = (params.get('palette') || '').toLowerCase();
     if (palParam === 'tron' || palParam === 'cold' || palParam === 'ice') {
@@ -299,6 +328,7 @@ export class FluidStageController {
 
   public setScene(scene: OpticalSceneId, instant = false): void {
     if (!SCENE_ORDER.includes(scene) || scene === this.activeScene) return;
+    writeLastScene(scene);
     if (instant || this.reducedMotion) {
       this.prevScene = null;
       this.activeScene = scene;
@@ -311,6 +341,12 @@ export class FluidStageController {
     if (this.frozenTime !== null) {
       this.renderFrame();
     }
+  }
+
+  public randomizeScene(): OpticalSceneId {
+    const next = pickRandomScene(this.activeScene);
+    this.setScene(next, false);
+    return next;
   }
 
   public getScene(): OpticalSceneId {
@@ -347,16 +383,8 @@ export class FluidStageController {
   }
 
   public setHoverMode(mode: '' | 'async' | 'x'): void {
-    const prevAsync = this.targetHoverAsync;
-    const prevX = this.targetHoverX;
     this.targetHoverAsync = mode === 'async' ? 1 : 0;
     this.targetHoverX = mode === 'x' ? 1 : 0;
-
-    if (prevAsync !== this.targetHoverAsync || prevX !== this.targetHoverX) {
-      if (!this.reducedMotion) {
-        this.curRipple = Math.min(1.15, this.curRipple + 0.85);
-      }
-    }
   }
 
   public setBeamCompression(progress: number, spineXNorm?: number): void {
@@ -435,8 +463,6 @@ export class FluidStageController {
       quiet: Number(this.curQuiet.toFixed(3)),
       hoverAsync: Number(this.curHoverAsync.toFixed(3)),
       hoverX: Number(this.curHoverX.toFixed(3)),
-      hasTexAsync: this.hasTexAsync > 0.5,
-      hasTexX: this.hasTexX > 0.5,
     };
   }
 
@@ -474,7 +500,7 @@ export class FluidStageController {
     }
     gl.deleteShader(quadVs);
 
-    // Compile dedicated 3D Helical Micro-Starfield program
+    // Compile dedicated 3D Keplerian Helical Micro-Starfield program
     const starVs = compileShader(gl, gl.VERTEX_SHADER, HELIX_STAR_VERT_SRC, 'helix-vs', this.shaderErrors);
     const starFs = compileShader(gl, gl.FRAGMENT_SHADER, HELIX_STAR_FRAG_SRC, 'helix-fs', this.shaderErrors);
     if (starVs && starFs) {
@@ -511,19 +537,7 @@ export class FluidStageController {
 
     this.gl = gl;
     this.quadVao = gl.createVertexArray();
-
-    // Create 16x34 RGBA32F lookup texture for Scene 2 (Eclipse glow cloud + Chebyshev fringe)
     this.texEclipseLut = this.createEclipseLutTex(gl);
-
-    // Create hover textures (use offline embedded data URIs when present -> zero external network calls!)
-    this.texAsync = this.createPlaceholderTex(gl);
-    this.texX = this.createPlaceholderTex(gl);
-    const offlineMedia = (window as unknown as {
-      __AX_OFFLINE_MEDIA__?: { async?: string; x?: string };
-    }).__AX_OFFLINE_MEDIA__;
-
-    this.loadImageTexture(gl, offlineMedia?.async || './media/sakamoto-bw.jpg', 'async');
-    this.loadImageTexture(gl, offlineMedia?.x || './media/axion-cover.jpg', 'x');
   }
 
   private createEclipseLutTex(gl: WebGL2RenderingContext): WebGLTexture | null {
@@ -549,65 +563,12 @@ export class FluidStageController {
     return tex;
   }
 
-  private createPlaceholderTex(gl: WebGL2RenderingContext): WebGLTexture | null {
-    const tex = gl.createTexture();
-    if (!tex) return null;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      gl.RGBA,
-      1,
-      1,
-      0,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      new Uint8Array([4, 6, 10, 255])
-    );
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    return tex;
-  }
-
-  private loadImageTexture(gl: WebGL2RenderingContext, src: string, slot: 'async' | 'x'): void {
-    const img = new Image();
-    img.decoding = 'async';
-    img.onload = () => {
-      if (this.destroyed || !this.gl) return;
-      const tex = slot === 'async' ? this.texAsync : this.texX;
-      if (!tex) return;
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      const asp = img.naturalWidth / Math.max(1, img.naturalHeight);
-      if (slot === 'async') {
-        this.aspectAsync = asp;
-        this.hasTexAsync = 1;
-      } else {
-        this.aspectX = asp;
-        this.hasTexX = 1;
-      }
-      if (this.frozenTime !== null) this.renderFrame();
-    };
-    img.src = src;
-  }
-
   private bindEvents(): void {
     const onResize = () => this.resize();
     const onPointerMove = (ev: PointerEvent) => {
       const { left, top, width, height } = this.canvasRect;
-      const nx = (ev.clientX - left) / width;
-      const ny = (ev.clientY - top) / height;
-      const speed = Math.hypot(nx - this.targetMouseX, ny - this.targetMouseY);
-      this.pointerEnergy = Math.min(1, this.pointerEnergy + speed * 4.5);
-      this.targetMouseX = nx;
-      this.targetMouseY = ny;
+      this.targetMouseX = (ev.clientX - left) / width;
+      this.targetMouseY = (ev.clientY - top) / height;
     };
 
     const onVisibilityChange = () => {
@@ -713,9 +674,6 @@ export class FluidStageController {
       this.curMouseX += (this.targetMouseX - this.curMouseX) * kSlow;
       this.curMouseY += (this.targetMouseY - this.curMouseY) * kSlow;
 
-      this.pointerEnergy *= Math.exp(-dt * 3.2);
-      this.curRipple *= Math.exp(-dt * 3.0);
-
       if (this.prevScene && this.sceneBlend < 1) {
         this.sceneBlend = Math.min(1, this.sceneBlend + dt / 0.34);
         if (this.sceneBlend >= 1) {
@@ -726,8 +684,8 @@ export class FluidStageController {
       if (this.frozenTime !== null) {
         this.simTime = this.frozenTime;
       } else if (!this.reducedMotion) {
-        // Serene 60fps slow breathing evolution (calms down gently in quiet reading mode)
-        const speed = 0.65 * (1 - this.curQuiet * 0.65);
+        // Real-time 1.0x astronomical clock (gently calmed when reading a detail card)
+        const speed = 1.0 * (1 - this.curQuiet * 0.45);
         this.simTime += dt * speed;
       }
 
@@ -765,24 +723,11 @@ export class FluidStageController {
     gl.uniform2f(u.uMouse, this.curMouseX, this.curMouseY);
     gl.uniform1f(u.uHoverAsync, this.curHoverAsync);
     gl.uniform1f(u.uHoverX, this.curHoverX);
-    gl.uniform1f(u.uRipple, this.curRipple);
-    gl.uniform1f(u.uHasTexAsync, this.hasTexAsync);
-    gl.uniform1f(u.uHasTexX, this.hasTexX);
-    gl.uniform1f(u.uAspectAsync, this.aspectAsync);
-    gl.uniform1f(u.uAspectX, this.aspectX);
-
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.texAsync);
-    gl.uniform1i(u.uTexAsync, 0);
-
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.texX);
-    gl.uniform1i(u.uTexX, 1);
 
     if (u.uEclipseLut && this.texEclipseLut) {
-      gl.activeTexture(gl.TEXTURE2);
+      gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.texEclipseLut);
-      gl.uniform1i(u.uEclipseLut, 2);
+      gl.uniform1i(u.uEclipseLut, 0);
     }
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -793,7 +738,6 @@ export class FluidStageController {
     const sb = this.starBundle;
     if (!gl || !sb) return;
 
-    // Skip draw call on pure Page 1 Hero when stars are dormant (zero wasted vertex work!)
     const effectiveCompress = Math.max(this.curBeam, Math.max(this.curMorphPulse * 0.92, this.curTapeFade * 0.98));
     if (effectiveCompress < 0.08) return;
 
@@ -847,8 +791,6 @@ export class FluidStageController {
     if (this.rafId) window.cancelAnimationFrame(this.rafId);
     this.cleanupFns.forEach((fn) => fn());
     if (this.gl) {
-      if (this.texAsync) this.gl.deleteTexture(this.texAsync);
-      if (this.texX) this.gl.deleteTexture(this.texX);
       if (this.texEclipseLut) this.gl.deleteTexture(this.texEclipseLut);
       if (this.quadVao) this.gl.deleteVertexArray(this.quadVao);
       for (const b of this.scenePrograms.values()) {
