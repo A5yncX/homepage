@@ -145,37 +145,6 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
           </footer>
         </div>
       </section>
-
-      <!-- Minimal Non-Intrusive Offline Background Preview Switcher HUD (Bottom-Left, Collapsible) -->
-      <aside class="ax-bg-hud" data-bg-hud aria-label="Optical background preview switcher">
-        <div class="ax-bg-hud-bar">
-          <button
-            type="button"
-            class="ax-bg-hud-toggle"
-            data-bg-hud-toggle
-            aria-expanded="true"
-            aria-label="Collapse or expand optical background controls"
-          >
-            <span class="ax-bg-hud-dot" aria-hidden="true"></span>
-            <span class="ax-bg-hud-label">BG</span>
-          </button>
-          <div class="ax-bg-hud-panel" data-bg-hud-panel>
-            <div class="ax-bg-hud-row" role="group" aria-label="Optical scene">
-              <button type="button" class="ax-bg-chip is-active" data-bg-scene="eclipse" aria-pressed="true">1 暗星日蚀</button>
-              <button type="button" class="ax-bg-chip" data-bg-scene="aurora" aria-pressed="false">2 极光夜丘</button>
-              <button type="button" class="ax-bg-chip" data-bg-scene="prism" aria-pressed="false">3 棱镜丝绸</button>
-              <button type="button" class="ax-bg-chip ax-bg-chip--random" data-bg-random title="随机切换场景与色相">随机换景换色</button>
-            </div>
-            <div class="ax-bg-hud-row ax-bg-hud-row--meta">
-              <div class="ax-bg-hud-seg" role="group" aria-label="Quick preview jump">
-                <button type="button" class="ax-bg-chip" data-bg-jump="page1">P1</button>
-                <button type="button" class="ax-bg-chip" data-bg-jump="page2">P2 星辰</button>
-                <button type="button" class="ax-bg-chip" data-bg-jump="rotate">Thread ⇄ Tape</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </aside>
     </div>
   `;
 
@@ -470,31 +439,13 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
   };
   loadLiveFeed();
 
-  // Sync initial BG HUD pill state with URL params (`?scene=...&palette=...`)
-  const bgHudEl = container.querySelector<HTMLElement>('[data-bg-hud]');
-
-  const syncBgHudButtons = () => {
-    const curScene = fluidStage.getScene();
-    container.querySelectorAll<HTMLButtonElement>('[data-bg-scene]').forEach((b) => {
-      const active = b.dataset.bgScene === curScene;
-      b.classList.toggle('is-active', active);
-      b.setAttribute('aria-pressed', active ? 'true' : 'false');
-    });
-  };
-  syncBgHudButtons();
-
-  // Expose safe verification & preview control API + sub-pixel spine alignment check
+  // Expose safe verification API + sub-pixel spine alignment check
   (window as unknown as Record<string, unknown>).__axFluid = {
     getState: () => fluidStage.getDebugState(),
     setScene: (scene: OpticalSceneId, instant = false) => {
       fluidStage.setScene(scene, instant);
-      syncBgHudButtons();
     },
-    randomizeScene: () => {
-      const res = fluidStage.randomizeSceneAndColor();
-      syncBgHudButtons();
-      return res;
-    },
+    randomizeScene: () => fluidStage.randomizeSceneAndColor(),
     getColorSeed: () => fluidStage.getColorSeed(),
     setFrozenTime: (t: number | null) => fluidStage.setFrozenTime(t),
     getScrollProgress: () => Number(lastScrollProgress.toFixed(4)),
@@ -580,49 +531,6 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
   const onClick = (ev: Event) => {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
-
-    const bgToggle = target.closest<HTMLButtonElement>('[data-bg-hud-toggle]');
-    if (bgToggle && bgHudEl) {
-      const collapsed = bgHudEl.classList.toggle('is-collapsed');
-      bgToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-      return;
-    }
-
-    const bgSceneBtn = target.closest<HTMLButtonElement>('[data-bg-scene]');
-    if (bgSceneBtn && bgSceneBtn.dataset.bgScene) {
-      fluidStage.setScene(bgSceneBtn.dataset.bgScene as OpticalSceneId);
-      syncBgHudButtons();
-      return;
-    }
-
-    if (target.closest('[data-bg-random]')) {
-      fluidStage.randomizeSceneAndColor();
-      syncBgHudButtons();
-      return;
-    }
-
-    const bgJumpBtn = target.closest<HTMLButtonElement>('[data-bg-jump]');
-    if (bgJumpBtn && bgJumpBtn.dataset.bgJump) {
-      const action = bgJumpBtn.dataset.bgJump;
-      if (action === 'page1') {
-        // Smooth scroll straight to top -> in Tape mode this naturally plays the continuous 90deg -> 0deg Tape-to-Hero unfold!
-        window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
-      } else if (action === 'page2') {
-        const y = Math.round(streamSection.offsetTop + 100);
-        window.scrollTo({ top: y, behavior: reduceMotion ? 'auto' : 'smooth' });
-      } else if (action === 'rotate') {
-        const nextMode: StreamMode = currentMode === 'thread' ? 'tape' : 'thread';
-        const minStreamY = Math.round(streamSection.offsetTop);
-        if (window.scrollY < minStreamY - 120) {
-          window.scrollTo({ top: minStreamY, behavior: 'auto' });
-          applyScrollChoreography(1);
-          window.requestAnimationFrame(() => setStreamMode(nextMode));
-        } else {
-          setStreamMode(nextMode);
-        }
-      }
-      return;
-    }
 
     const modeBtn = target.closest<HTMLButtonElement>('[data-view-mode]');
     if (modeBtn) {
