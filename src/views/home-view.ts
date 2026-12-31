@@ -186,7 +186,8 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
   // 2. Mount Centered Alternating Thread Stream + Lazy Tape Deck + Signature Morph Engine
   const homeEl = container.querySelector<HTMLElement>('.ax-home')!;
   const heroRoot = container.querySelector<HTMLElement>('[data-hero-root]')!;
-  const heroStage = container.querySelector<HTMLElement>('[data-hero-stage]')!;
+  const lockup = container.querySelector<HTMLElement>('[data-asyncx-lockup]')!;
+  const captionEl = container.querySelector<HTMLElement>('[data-backdrop-caption]')!;
   const streamSection = container.querySelector<HTMLElement>('#archive-tape')!;
   const threadHost = container.querySelector<HTMLElement>('[data-thread-host]')!;
   const tapePane = container.querySelector<HTMLElement>('[data-tape-pane]')!;
@@ -251,64 +252,65 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
     syncFloatingHud();
 
     // =========================================================================
-    // PHASE 2 HERO STAGE: [AsyncX] emerges cleanly across [0.42 -> 0.0],
-    // strictly opacity: 0 at mid-scroll (0.50) so Hero & Page 2 NEVER collide!
+    // [AsyncX] DIFFERENCE-BLEND SAFE HERO GLIDE:
+    // NEVER set transform/opacity on ancestor `.ax-hero-center-stage` (which would
+    // create an isolating CSS stacking context and break `mix-blend-mode: difference`!).
+    // Apply motion directly on `lockup` itself, and clear inline styles at rest!
     // =========================================================================
-    const heroVis = 1 - smoothstep01(0.0, 0.42, progress);
+    const isTape = currentMode === 'tape';
+    const heroVis = isTape
+      ? 1 - smoothstep01(0.0, 0.42, progress)
+      : 1 - smoothstep01(0.0, 0.62, progress);
+
     if (heroVis >= 0.998) {
-      heroStage.style.opacity = '1';
-      heroStage.style.transform = 'translate3d(0, 0, 0)';
-      heroStage.style.visibility = '';
-      heroStage.style.pointerEvents = '';
+      lockup.style.opacity = '';
+      lockup.style.transform = '';
+      lockup.style.visibility = '';
+      lockup.style.pointerEvents = '';
+      captionEl.style.visibility = '';
     } else if (heroVis <= 0.002) {
-      heroStage.style.opacity = '0';
-      heroStage.style.transform = 'translate3d(0, -14px, 0)';
-      heroStage.style.visibility = 'hidden';
-      heroStage.style.pointerEvents = 'none';
+      const yMax = isTape ? -14 : -64;
+      lockup.style.opacity = '0';
+      lockup.style.transform = `translate3d(0, ${yMax}px, 0)`;
+      lockup.style.visibility = 'hidden';
+      lockup.style.pointerEvents = 'none';
+      captionEl.style.visibility = 'hidden';
     } else {
-      const yLift = (1 - heroVis) * -14;
-      heroStage.style.opacity = heroVis.toFixed(3);
-      heroStage.style.transform = `translate3d(0, ${yLift.toFixed(1)}px, 0)`;
-      heroStage.style.visibility = 'visible';
-      heroStage.style.pointerEvents = heroVis < 0.25 ? 'none' : '';
+      const yLift = (1 - heroVis) * (isTape ? -14 : -64);
+      lockup.style.opacity = heroVis.toFixed(3);
+      lockup.style.transform = `translate3d(0, ${yLift.toFixed(1)}px, 0)`;
+      lockup.style.visibility = 'visible';
+      lockup.style.pointerEvents = heroVis < 0.25 ? 'none' : '';
+      captionEl.style.visibility = heroVis < 0.25 ? 'hidden' : '';
     }
 
     if (streamMorph.isActive()) return;
 
-    // =========================================================================
-    // PHASE 1 PAGE 2 STAGE: Tape / Thread cards retire cleanly to opacity: 0
-    // BEFORE progress crosses 0.58 -> ZERO half-clipped cards peeking at 0.50!
-    // =========================================================================
-    const page2Vis = smoothstep01(0.58, 0.96, progress);
-    const activePane = currentMode === 'tape' ? tapePane : threadHost;
-    const inactivePane = currentMode === 'tape' ? threadHost : tapePane;
-    clearPaneInlineStyle(inactivePane);
-
-    if (page2Vis >= 0.998) {
-      clearPaneInlineStyle(activePane);
-    } else if (page2Vis <= 0.002) {
-      activePane.style.opacity = '0';
-      activePane.style.visibility = 'hidden';
-      activePane.style.pointerEvents = 'none';
-      activePane.style.transform =
-        currentMode === 'tape' ? 'translate3d(0, 16px, 0) scale(0.97)' : 'translate3d(0, 14px, 0)';
-    } else {
-      const inv = 1 - page2Vis;
-      activePane.style.opacity = page2Vis.toFixed(3);
-      activePane.style.visibility = 'visible';
-      activePane.style.pointerEvents = page2Vis < 0.25 ? 'none' : '';
-      if (currentMode === 'tape') {
+    if (isTape) {
+      // =======================================================================
+      // PATH B (P1 <-> TAPE): 2-Phase Non-Overlapping Horizontal Aperture
+      // Tape cards retire cleanly to opacity: 0 BEFORE progress crosses 0.58 ->
+      // ZERO half-clipped bottom cards and ZERO 45deg diagonal beam!
+      // =======================================================================
+      clearPaneInlineStyle(threadHost);
+      const page2Vis = smoothstep01(0.58, 0.96, progress);
+      if (page2Vis >= 0.998) {
+        clearPaneInlineStyle(tapePane);
+      } else if (page2Vis <= 0.002) {
+        tapePane.style.opacity = '0';
+        tapePane.style.visibility = 'hidden';
+        tapePane.style.pointerEvents = 'none';
+        tapePane.style.transform = 'translate3d(0, 16px, 0) scale(0.97)';
+      } else {
+        const inv = 1 - page2Vis;
         const sc = 1 - inv * 0.03;
         const yOff = inv * 16;
-        activePane.style.transform = `translate3d(0, ${yOff.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
-      } else {
-        const yOff = inv * 14;
-        activePane.style.transform = `translate3d(0, ${yOff.toFixed(1)}px, 0)`;
+        tapePane.style.opacity = page2Vis.toFixed(3);
+        tapePane.style.visibility = 'visible';
+        tapePane.style.pointerEvents = page2Vis < 0.25 ? 'none' : '';
+        tapePane.style.transform = `translate3d(0, ${yOff.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
       }
-    }
 
-    // Drive WebGL2 2-Phase Aperture + Symmetric Horizontal/Vertical Shutter (NEVER diagonal!)
-    if (currentMode === 'tape') {
       if (progress >= 0.94) {
         cachedTapePivot = getLiveTapeAxisPivot();
       }
@@ -320,6 +322,12 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
         cachedTapePivot.yNorm
       );
     } else {
+      // =======================================================================
+      // PATH A (P1 <-> THREAD): Signature Continuous Lateral Squeeze-to-Line
+      // Optical field compresses horizontally into live 0.000px vertical spine!
+      // =======================================================================
+      clearPaneInlineStyle(tapePane);
+      clearPaneInlineStyle(threadHost);
       fluidStage.setScrollAperture(progress, 'thread', cachedSpineXNorm, 0.5, 0.5);
     }
   };
@@ -516,9 +524,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
     },
   };
 
-  // 4. Dual-Hover WebGL Liquid Texture Reveal Controller
-  const lockup = container.querySelector<HTMLElement>('[data-asyncx-lockup]')!;
-  const captionEl = container.querySelector<HTMLElement>('[data-backdrop-caption]')!;
+  // 4. Dual-Hover Optical Shimmer + Caption Controller
   const asyncBtn = container.querySelector<HTMLButtonElement>('[data-backdrop="async"]')!;
   const xBtn = container.querySelector<HTMLButtonElement>('[data-backdrop="x"]')!;
 
@@ -672,10 +678,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
 
   const finishPreloader = () => {
     preloaderEl.classList.add('is-done');
-    gsap.set(lockup, { clearProps: 'clipPath' });
-    if (window.scrollY <= 2) {
-      gsap.set(lockup, { opacity: 1, y: 0 });
-    }
+    gsap.set(lockup, { clearProps: 'clipPath,transform,opacity' });
     fluidStage.setReveal(1);
     deps.setScrollLocked?.(false);
     syncSpineX();

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Builds a 100% self-contained, zero-external-request single-file offline HTML preview:
- *   D:\orca\homepage-prod\dist-offline\asyncx-home-bg-preview-v4.html
+ *   D:\orca\homepage-prod\dist-offline\asyncx-home-bg-preview-v5.html
  *
  * - Fetches a fresh live `schemaVersion: 2` snapshot from `https://now-api.asyncx.top/api/latest.json`
  *   (ZERO fake/mock data!).
@@ -21,7 +21,7 @@ import { build as viteBuild } from 'vite';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'dist-offline');
-const OUT_FILE = path.join(OUT_DIR, 'asyncx-home-bg-preview-v4.html');
+const OUT_FILE = path.join(OUT_DIR, 'asyncx-home-bg-preview-v5.html');
 const TMP_BUILD_DIR = path.join(ROOT, '.tmp-offline-build');
 const SNAPSHOT_URL = 'https://now-api.asyncx.top/api/latest.json';
 

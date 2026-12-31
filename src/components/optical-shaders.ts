@@ -43,7 +43,9 @@ uniform vec2 uResolution;
 uniform float uDpr;
 uniform float uTime;
 uniform float uReveal;
-uniform float uHeroAperture;   // Phase 2 (0.0 at mid-scroll -> 1.0 at full Hero): radial optical bloom
+uniform float uScrollStyle;    // 0.0 = Signature P1<->Thread Lateral Squeeze + In-Page Morph; 1.0 = P1<->Tape 2-Phase Aperture
+uniform float uBeamCompress;   // Continuous 0.0 (Hero) -> 1.0 (1px Thread spine) for Lateral Squeeze path
+uniform float uHeroAperture;   // Phase 2 (0.0 at mid-scroll -> 1.0 at full Hero): radial optical bloom (Tape path)
 uniform float uBeamEnergy;     // Phase 1 (0.0 at mid-scroll -> 1.0 at settled Page 2): beam & ribbon energy
 uniform float uBeamHalfLength; // Phase 1 symmetric shutter length (1.0 full -> 0.0 collapsed center spark)
 uniform float uBeamTraceAlpha; // Crisp 1px SDF optical beam trace alpha during contraction & morph
@@ -175,10 +177,87 @@ vec3 applyChromaticGrade(vec3 rawCol, float shadowFloor, float shadowKnee) {
 }
 
 /**
- * 2-Phase Cinematic Aperture Stage Compositor:
- *  - Phase 2 (uHeroAperture > 0): Unrotated radial optical field bloom centered behind [AsyncX] + whisper hover shimmer
- *  - Phase 1 (uBeamEnergy > 0 or uMorphPulse > 0): Symmetrically contracting 1px horizontal (Tape) or vertical (Thread)
- *    optical beam + subtle chromatic sheath — NEVER slashes diagonally across Page 1!
+ * Signature P1 <-> Thread Lateral Optical-Field-to-1px-Spine Squeeze Compositor
+ * (also handles in-page Thread <-> Tape 90-degree unified co-rotation on Page 2):
+ *  - Physically compresses the optical field horizontally inward toward live uSpineX
+ *  - Peaks in a luminous vertical optical ribbon & filament around 50% scroll (NEVER fades to black!)
+ *  - Settles calmly into exact 1px vertical Thread spine (#2C4C66) at 0.000px diff
+ */
+vec3 compositeLateralSqueezeStage(
+  vec3 opticalCol,
+  vec3 beamTint,
+  vec2 uv,
+  float viewAspect,
+  vec2 rotIso,
+  float rotBlend,
+  float c,
+  float effectiveCompress
+) {
+  vec3 darkFloor = vec3(0.0157, 0.0235, 0.0392); // #04060A deep obsidian void
+
+  float axisDistIso = abs(rotIso.x);
+  float axisDistNorm = axisDistIso / max(0.001, viewAspect);
+  float axisDistPx = axisDistIso * uResolution.y;
+
+  // Continuous lateral optical squeeze: full viewport width -> luminous ribbon -> tight 1px spine sheath
+  float ribbonHalfW = mix(1.65, 0.020 + uMorphPulse * 0.10, pow(effectiveCompress, 0.54));
+  float ribbonEnv = exp(-pow(axisDistNorm / max(ribbonHalfW, 0.0008), 1.90));
+
+  float beamTopFeather = mix(1.0, smoothstep(0.0, 0.09, uv.y), smoothstep(0.35, 0.85, c) * (1.0 - rotBlend));
+  float fieldMask = mix(1.0, ribbonEnv * beamTopFeather, smoothstep(0.02, 0.24, effectiveCompress));
+
+  // Page 2 reading legibility attenuation while preserving full richness during the 0..0.75 squeeze
+  float page2Dim = mix(1.0, 0.22, smoothstep(0.34, 0.96, effectiveCompress));
+  float modeEnergy = mix(1.0, 0.48, uTapeFade * (1.0 - uMorphPulse));
+  float energyDamp = mix(1.0, 0.42, uQuiet) * page2Dim * modeEnergy;
+  float heroFullMask = mix(fieldMask * energyDamp, 1.0, 1.0 - smoothstep(0.0, 0.24, effectiveCompress));
+
+  vec3 col = mix(darkFloor, opticalCol, clamp(heroFullMask * uReveal, 0.0, 1.0));
+
+  // Whisper-quiet optical shimmer on Page 1 [Async] / [X] hover (cool ice-blue vs warm amber sheen)
+  float heroVisibility = (1.0 - smoothstep(0.18, 0.65, c)) * (1.0 - rotBlend) * uReveal;
+  if ((uHoverAsync > 0.002 || uHoverX > 0.002) && heroVisibility > 0.002) {
+    float centerRad = length(rotIso);
+    float centerEnv = exp(-pow(centerRad / 0.52, 2.0));
+    float shimmer = 0.86 + 0.14 * sin(uTime * 2.2 - centerRad * 9.0);
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    float highlightGate = 0.35 + 0.65 * smoothstep(0.12, 0.65, lum);
+    col += vec3(0.075, 0.215, 0.335) * (uHoverAsync * heroVisibility * centerEnv * highlightGate * shimmer * 0.26);
+    col += vec3(0.310, 0.175, 0.065) * (uHoverX * heroVisibility * centerEnv * highlightGate * shimmer * 0.26);
+  }
+
+  // Luminous converging optical filament along uSpineX (peaks dramatically mid-scroll -> settles into 1px spine!)
+  vec3 spunTint = clamp(spinCol(beamTint, uHueSpin * 0.75), 0.12, 0.95);
+  float scrollCoreW = mix(0.072, 0.0007, smoothstep(0.14, 0.96, c));
+  float scrollCore = exp(-pow(axisDistNorm / max(scrollCoreW, 0.0005), 2.0)) * smoothstep(0.10, 0.74, c);
+  float beamFlow = 0.78 + 0.22 * sin(rotIso.y * 8.5 - uTime * 1.15);
+  float scrollMidPeak = sin(clamp(c, 0.0, 1.0) * 3.14159265);
+  float scrollStrength = scrollCore * beamFlow * beamTopFeather * uReveal * (1.0 - rotBlend) * mix(1.0, 0.45, uQuiet);
+
+  vec3 ruleOuter = vec3(0.1725, 0.2980, 0.4000); // EXACT #2C4C66 (--ax-rule-outer)
+  vec3 calmCyan  = mix(spunTint, vec3(0.245, 0.585, 0.735), 0.55);
+  col += mix(ruleOuter, calmCyan, 0.55 * scrollMidPeak) * scrollStrength * (0.30 + 0.46 * scrollMidPeak);
+  col += spunTint * ribbonEnv * (0.08 + 0.18 * scrollMidPeak) * smoothstep(0.12, 0.85, effectiveCompress) * uReveal * mix(1.0, 0.35, uQuiet);
+
+  // Unified SDF 1px rotating optical axis (active during in-page Thread <-> Tape 90deg morph -> ZERO jump!)
+  float pxW = max(1.0, uDpr);
+  float sdfAxis = smoothstep(pxW * 1.08, pxW * 0.15, axisDistPx);
+  float axisExtent = mix(0.44, 0.54 * viewAspect, rotBlend);
+  float endFade = 1.0 - smoothstep(axisExtent * 0.84, axisExtent, abs(rotIso.y));
+  float morphAxisAlpha = sdfAxis * endFade * smoothstep(0.0, 0.06, uMorphPulse);
+
+  vec3 morphAxisCol = mix(ruleOuter, calmCyan, uMorphPulse * 0.32);
+  col = mix(col, morphAxisCol, clamp(morphAxisAlpha, 0.0, 1.0));
+  col += calmCyan * 0.24 * exp(-axisDistPx / max(10.0, 14.0 * pxW)) * endFade * uMorphPulse * 0.20;
+
+  return col;
+}
+
+/**
+ * 2-Phase Cinematic Aperture Stage Compositor (P1 <-> Tape vertical scroll ONLY):
+ *  - Phase 1 (uBeamEnergy > 0): Symmetrically contracting horizontal 1px Tape beam (NEVER diagonal!)
+ *  - Midpoint (0.50): Serene obsidian aperture pinhole ember (ZERO clipped Tape cards, ZERO 45deg slash!)
+ *  - Phase 2 (uHeroAperture > 0): Unrotated radial optical field bloom centered behind [AsyncX]
  */
 vec3 compositeTwoPhaseStage(
   vec3 heroCol,
@@ -286,31 +365,54 @@ void main() {
   float screenV = 1.0 - (gl_FragCoord.y / max(1.0, uResolution.y));
   vec2 uv = vec2(screenU, screenV);
   float viewAspect = uResolution.x / max(1.0, uResolution.y);
-
-  // Upright unrotated Hero coordinates centered at (0.5, 0.5) — NEVER tilted by uBeamAngle!
-  vec2 heroIso = vec2((uv.x - 0.5) * viewAspect, uv.y - 0.5);
   float frameScale = max(1.0 / max(0.38, viewAspect), 1.32);
-  float bloomScale = mix(1.045, 1.0, clamp(uHeroAperture, 0.0, 1.0));
-  vec2 mPar = ((uMouse - 0.5) * vec2(viewAspect, 1.0)) * 0.016 * clamp(uHeroAperture, 0.0, 1.0);
-  vec2 heroCoord = heroIso * frameScale * bloomScale + mPar;
-
-  vec3 heroCol = vec3(0.0157, 0.0235, 0.0392);
-  if (uHeroAperture > 0.002) {
-    vec3 rawScene = evalOpticalScene(heroCoord, uv, viewAspect, uTime);
-    heroCol = applyChromaticGrade(rawScene, ${shadowFloor}, ${shadowKnee});
-  }
-
-  // Page 2 Timeline beam coordinates (strictly vertical uBeamAngle=0 for Thread, strictly horizontal PI/2 for Tape,
-  // rotating 0 <-> PI/2 ONLY during in-page Thread <-> Tape morph!)
   float rotBlend = clamp(uBeamAngle / 1.5707963, 0.0, 1.0);
-  vec2 activePivot = mix(vec2(uSpineX, 0.5), uAxisPivot, smoothstep(0.0, 0.22, rotBlend + uMorphPulse));
-  vec2 deltaIso = vec2((uv.x - activePivot.x) * viewAspect, uv.y - activePivot.y);
   float ca = cos(uBeamAngle);
   float sa = sin(uBeamAngle);
   mat2 invRot = mat2(ca, -sa, sa, ca);
-  vec2 rotIso = invRot * deltaIso;
 
-  vec3 finalCol = compositeTwoPhaseStage(heroCol, ${beamTintGlsl}, uv, viewAspect, heroIso, rotIso, rotBlend);
+  vec3 finalCol;
+
+  if (uScrollStyle < 0.5) {
+    // =========================================================================
+    // PATH A: SIGNATURE P1 <-> THREAD LATERAL SQUEEZE-TO-1PX-LINE (+ IN-PAGE 90deg MORPH)
+    // =========================================================================
+    float c = clamp(uBeamCompress, 0.0, 1.0);
+    vec2 timelinePivot = mix(vec2(uSpineX, 0.5), uAxisPivot, smoothstep(0.0, 0.22, rotBlend + uMorphPulse));
+    vec2 activePivot = mix(vec2(0.5, 0.5), timelinePivot, smoothstep(0.04, 0.78, c));
+    vec2 deltaIso = vec2((uv.x - activePivot.x) * viewAspect, uv.y - activePivot.y);
+    vec2 rotIso = invRot * deltaIso;
+
+    float effectiveCompress = max(c, max(uMorphPulse * 0.86, uTapeFade * 0.96));
+    float pinch = mix(1.0, 2.45, effectiveCompress * effectiveCompress);
+    vec2 mPar = invRot * ((uMouse - 0.5) * vec2(viewAspect, 1.0)) * 0.016 * (1.0 - c);
+    vec2 sceneCoord = vec2(rotIso.x * pinch, rotIso.y) * frameScale + mPar;
+
+    vec3 rawScene = evalOpticalScene(sceneCoord, uv, viewAspect, uTime);
+    vec3 graded = applyChromaticGrade(rawScene, ${shadowFloor}, ${shadowKnee});
+    finalCol = compositeLateralSqueezeStage(graded, ${beamTintGlsl}, uv, viewAspect, rotIso, rotBlend, c, effectiveCompress);
+  } else {
+    // =========================================================================
+    // PATH B: P1 <-> TAPE 2-PHASE CINEMATIC HORIZONTAL APERTURE (ZERO DIAGONAL SLASH!)
+    // =========================================================================
+    vec2 heroIso = vec2((uv.x - 0.5) * viewAspect, uv.y - 0.5);
+    float bloomScale = mix(1.045, 1.0, clamp(uHeroAperture, 0.0, 1.0));
+    vec2 mPar = ((uMouse - 0.5) * vec2(viewAspect, 1.0)) * 0.016 * clamp(uHeroAperture, 0.0, 1.0);
+    vec2 heroCoord = heroIso * frameScale * bloomScale + mPar;
+
+    vec3 heroCol = vec3(0.0157, 0.0235, 0.0392);
+    if (uHeroAperture > 0.002) {
+      vec3 rawScene = evalOpticalScene(heroCoord, uv, viewAspect, uTime);
+      heroCol = applyChromaticGrade(rawScene, ${shadowFloor}, ${shadowKnee});
+    }
+
+    vec2 activePivot = mix(vec2(uSpineX, 0.5), uAxisPivot, smoothstep(0.0, 0.22, rotBlend + uMorphPulse));
+    vec2 deltaIso = vec2((uv.x - activePivot.x) * viewAspect, uv.y - activePivot.y);
+    vec2 rotIso = invRot * deltaIso;
+
+    finalCol = compositeTwoPhaseStage(heroCol, ${beamTintGlsl}, uv, viewAspect, heroIso, rotIso, rotBlend);
+  }
+
   outColor = vec4(finalCol, clamp(uSceneAlpha, 0.0, 1.0));
 }
 `;
@@ -885,8 +987,10 @@ uniform vec2 uResolution;
 uniform float uDpr;
 uniform float uTime;
 uniform float uReveal;
-uniform float uBeamEnergy;     // Phase 1 presence (0 at mid-scroll -> 1 at settled Page 2)
-uniform float uBeamHalfLength; // Phase 1 symmetric contraction (particles draw inward cleanly!)
+uniform float uScrollStyle;    // 0.0 = Thread Lateral Squeeze / Morph; 1.0 = Tape 2-Phase Aperture
+uniform float uBeamCompress;   // Continuous 0..1 squeeze progress (Thread path)
+uniform float uBeamEnergy;     // Phase 1 presence (Tape path)
+uniform float uBeamHalfLength; // Phase 1 symmetric contraction (Tape path)
 uniform float uSpineX;
 uniform float uQuiet;
 uniform float uBeamAngle;      // Strictly 0 (Thread) or PI/2 (Tape); rotates ONLY during in-page morph!
@@ -910,15 +1014,26 @@ void main() {
   float cssH = max(1.0, uResolution.y / max(1.0, uDpr));
   float rotBlend = clamp(uBeamAngle / 1.5707963, 0.0, 1.0);
 
-  // Exact live Page-2 timeline pivot lock (uSpineX for Thread, uAxisPivot for Tape)
-  vec2 activePivot = mix(vec2(uSpineX, 0.5), uAxisPivot, smoothstep(0.0, 0.22, rotBlend + uMorphPulse));
+  vec2 timelinePivot = mix(vec2(uSpineX, 0.5), uAxisPivot, smoothstep(0.0, 0.22, rotBlend + uMorphPulse));
+  vec2 activePivot;
+  float starPresence;
+  float halfLen;
 
-  // Particles appear ONLY in Phase 1 (completely gone by scrollProgress <= 0.54!)
-  float phase1 = max(uBeamEnergy, uMorphPulse);
-  float starPresence = smoothstep(0.02, 0.65, phase1) * uReveal;
+  if (uScrollStyle < 0.5) {
+    // Path A: Thread Lateral Squeeze + In-Page 90deg Morph — particles materialize smoothly along the tightening beam
+    float c = clamp(uBeamCompress, 0.0, 1.0);
+    activePivot = mix(vec2(0.5, 0.5), timelinePivot, smoothstep(0.04, 0.78, c));
+    float eff = max(c, max(uMorphPulse * 0.86, uBeamEnergy));
+    starPresence = smoothstep(0.30, 0.86, eff) * uReveal;
+    halfLen = 1.0;
+  } else {
+    // Path B: Tape 2-Phase Aperture — particles draw smoothly inward symmetrically and vanish by 0.54
+    activePivot = timelinePivot;
+    float phase1 = max(uBeamEnergy, uMorphPulse);
+    starPresence = smoothstep(0.02, 0.65, phase1) * uReveal;
+    halfLen = max(0.04, uBeamHalfLength);
+  }
 
-  // Draw particles smoothly inward symmetrically as uBeamHalfLength contracts 1.0 -> 0.0!
-  float halfLen = max(0.04, uBeamHalfLength);
   float axisSpan = mix(0.50, max(0.50, 0.52 * viewAspect), rotBlend) * halfLen;
   float rawAxis = aHelix.y * axisSpan + uTime * aStyle.w * halfLen;
   float axialPos = mod(rawAxis + axisSpan, 2.0 * axisSpan) - axisSpan;
