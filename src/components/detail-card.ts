@@ -64,12 +64,12 @@ export function renderSingleFocusCardHTML(
 
   // Archetype 1: Garmin / Focus -> Single monumental KPI + 1 minimalist caption line
   if (entry.source === 'garmin') {
-    const bigVal = escapeHtml(entry.metricValue || '9,420');
+    const bigVal = escapeHtml(entry.metricValue || '—');
     const bigUnit = entry.metricUnit
       ? `<span class="ax-focus-unit">${escapeHtml(entry.metricUnit)}</span>`
       : '';
     const caption = escapeHtml(entry.metricCaption || entry.summary);
-    const ariaVal = escapeHtml(`${entry.metricValue || '9,420'} ${entry.metricUnit || ''}`.trim());
+    const ariaVal = escapeHtml(`${entry.metricValue || '—'} ${entry.metricUnit || ''}`.trim());
     return `
       <div class="ax-focus-card ax-focus-card--metric">
         ${headerHtml}
@@ -81,11 +81,19 @@ export function renderSingleFocusCardHTML(
     `;
   }
 
-  // Archetype 2: Music -> Crisp cover artwork -> Track title + short note
+  // Archetype 2: Music -> Crisp cover artwork -> Track title + short note + optional Apple Music / NeoDB link
   if (entry.source === 'music') {
     const coverHtml = entry.thumb
       ? `<div class="ax-focus-cover"><img src="${escapeHtml(entry.thumb)}" alt="${escapeHtml(entry.peekTitle)}" /></div>`
       : renderOfflineMonoSleeveSvg(entry.peekTitle, entry.peekMeta[1] || entry.time);
+
+    const musicActionHtml = entry.externalUrl
+      ? `
+      <div class="ax-focus-action">
+        <a href="${escapeHtml(entry.externalUrl)}" target="_blank" rel="noopener noreferrer" class="ax-focus-read-link obys-link" data-external-music>${entry.sourceLabel === 'NEODB' ? 'NEODB ↗' : 'APPLE MUSIC ↗'}</a>
+      </div>
+    `
+      : '';
 
     return `
       <div class="ax-focus-card ax-focus-card--media">
@@ -93,20 +101,24 @@ export function renderSingleFocusCardHTML(
         ${coverHtml}
         <h3 class="ax-focus-title">${escapeHtml(entry.peekTitle)}</h3>
         <p class="ax-focus-note">${escapeHtml(entry.peekBody)}</p>
+        ${musicActionHtml}
       </div>
     `;
   }
 
-  // Archetype 3: Blog / Fedi -> Crisp title -> clean prose + external link
+  // Archetype 3: Blog / Fedi / NeoDB -> Optional cover -> Crisp title -> clean prose + external link
   const threadHtml = entry.peekThread
     ? `<ol class="ax-focus-subthread">${entry.peekThread.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ol>`
+    : '';
+
+  const coverHtml = entry.thumb
+    ? `<div class="ax-focus-cover"><img src="${escapeHtml(entry.thumb)}" alt="${escapeHtml(entry.peekTitle)}" /></div>`
     : '';
 
   const blogTitle = escapeHtml(entry.source === 'blog' ? entry.summary : entry.peekTitle);
   let externalActionHtml = '';
   if (entry.source === 'blog') {
-    const slug = entry.essayId ? `/posts/${encodeURIComponent(entry.essayId)}` : '/';
-    const href = entry.externalUrl ? escapeHtml(entry.externalUrl) : `${EXTERNAL_URLS.blog}${slug}`;
+    const href = entry.externalUrl ? escapeHtml(entry.externalUrl) : EXTERNAL_URLS.blog;
     externalActionHtml = `
       <div class="ax-focus-action">
         <a href="${href}" target="_blank" rel="noopener noreferrer" class="ax-focus-read-link obys-link" data-external-article>READ ARTICLE →</a>
@@ -125,6 +137,7 @@ export function renderSingleFocusCardHTML(
   return `
     <div class="ax-focus-card ax-focus-card--text">
       ${headerHtml}
+      ${coverHtml}
       <h3 class="ax-focus-title">${blogTitle}</h3>
       <p class="ax-focus-prose">${escapeHtml(entry.peekBody)}</p>
       ${threadHtml}

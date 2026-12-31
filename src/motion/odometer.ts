@@ -11,7 +11,7 @@ import { escapeHtml } from '../components/detail-card.ts';
 const DIGITS_COLUMN = '<span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span>';
 
 /**
- * Renders HTML for an odometer numeric value (`2026`, `30`, `11:05`, `9,420`, `5.2`, `54`).
+ * Renders HTML for an odometer numeric value (e.g. `2026`, `30`, `11:05`, `5.2`, `54`).
  * Non-digit characters remain static inline so layout width stays exact (`tabular-nums`).
  */
 export function renderOdometerHTML(value: string): string {

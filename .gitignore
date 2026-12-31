@@ -6,8 +6,10 @@ dist-offline/
 node_modules/
 
 # Verification artifacts & local deploy reports
+screenshots/
 screenshots-live/
 HOMEPAGE-LIVE-DEPLOY-REPORT.md
+MOCK-PURGE-REPORT.md
 
 # Logs
 npm-debug.log*

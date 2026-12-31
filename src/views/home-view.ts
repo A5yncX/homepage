@@ -13,7 +13,7 @@ import { FluidStageController } from '../components/fluid-stage.ts';
 import { ThreadStreamController } from '../components/thread-stream.ts';
 import { TapeDeckController, type TapeScale, type TapeFilter, type TapeEntry } from '../components/tape-deck.ts';
 import { EXTERNAL_URLS } from '../components/detail-card.ts';
-import { fetchProgressiveArchiveEntries } from '../data/live-feed.ts';
+import { fetchLiveArchiveEntries, type LiveSourceCounts } from '../data/live-feed.ts';
 import { StreamMorphController } from '../motion/stream-morph.ts';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -157,12 +157,17 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
   let currentFilter: TapeFilter = 'all';
   let tapeDeck: TapeDeckController | null = null;
   let hydratedEntries: TapeEntry[] | null = null;
-  const liveFeedAbort = new AbortController();
+  let hydratedCounts: LiveSourceCounts | null = null;
+  let feedState: 'loading' | 'ready' | 'error' = 'loading';
+  let threadEntered = false;
+  let destroyed = false;
+  let liveFeedAbort = new AbortController();
   let cachedHeroH = Math.max(480, heroRoot.offsetHeight || window.innerHeight);
   let cachedSpineXNorm = 0.5;
   let hudVisible = false;
 
   let syncSpineX = () => {};
+  let loadLiveFeed = () => {};
 
   const syncFloatingHud = () => {
     const showHud = currentMode === 'tape' || window.scrollY >= cachedHeroH * 0.42;
@@ -177,6 +182,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
       fluidStage.setQuiet(isQuiet);
     },
     onSpineMove: () => syncSpineX(),
+    onRetry: () => loadLiveFeed(),
   });
 
   const ensureTapeDeck = (): TapeDeckController => {
@@ -260,29 +266,55 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
   window.addEventListener('scroll', syncFloatingHud, { passive: true });
   syncFloatingHud();
 
-  // Optional non-blocking progressive hydration from asyncx-now-worker (silent no-op if unconfigured)
-  void fetchProgressiveArchiveEntries(liveFeedAbort.signal).then((entries) => {
-    if (!entries || liveFeedAbort.signal.aborted) return;
-    hydratedEntries = entries;
-    const applyHydrated = () => {
-      if (liveFeedAbort.signal.aborted) return;
-      if (streamMorph.isActive()) {
-        window.setTimeout(applyHydrated, 180);
+  // Pure live hydration from https://now-api.asyncx.top/api/latest.json (ZERO mock data or fallbacks)
+  loadLiveFeed = () => {
+    if (destroyed) return;
+    liveFeedAbort.abort();
+    liveFeedAbort = new AbortController();
+    const ctrl = liveFeedAbort;
+    feedState = 'loading';
+    threadStream.setFeedStatus('loading');
+
+    void fetchLiveArchiveEntries(ctrl.signal).then((result) => {
+      if (destroyed || ctrl.signal.aborted) return;
+      if (result.status !== 'ok') {
+        feedState = 'error';
+        threadStream.setFeedStatus('error', result.reason);
         return;
       }
-      threadStream.setEntries(entries);
-      tapeDeck?.setEntries(entries);
-      syncSpineX();
-      ScrollTrigger.refresh();
-    };
-    applyHydrated();
-  });
+      feedState = 'ready';
+      hydratedEntries = result.entries;
+      hydratedCounts = result.counts;
+
+      const applyHydrated = () => {
+        if (destroyed || ctrl.signal.aborted) return;
+        if (streamMorph.isActive()) {
+          window.setTimeout(applyHydrated, 180);
+          return;
+        }
+        threadStream.setEntries(result.entries);
+        tapeDeck?.setEntries(result.entries);
+        syncSpineX();
+        ScrollTrigger.refresh();
+        if (threadEntered) {
+          threadStream.triggerOdometerRoll();
+        }
+      };
+      applyHydrated();
+    });
+  };
+  loadLiveFeed();
 
   // Expose safe read-only verification state & sub-pixel spine alignment check
   (window as unknown as Record<string, unknown>).__axFluid = {
     getState: () => fluidStage.getDebugState(),
     getMorphActive: () => streamMorph.isActive(),
     getMorphProgress: () => streamMorph.getProgress(),
+    getFeedStats: () => ({
+      state: feedState,
+      total: hydratedEntries?.length ?? 0,
+      counts: hydratedCounts,
+    }),
     getSpineAlignment: () => {
       const m = threadStream.getSpineMetrics(fluidCanvas);
       const beamNorm = fluidStage.getSpineX();
@@ -530,48 +562,46 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
       if (heroGlide.scrollTrigger) triggers.push(heroGlide.scrollTrigger);
 
       // Symmetrical outward entrance directly off the 50% center spine + Odometer roll
-      const leftItems = container.querySelectorAll<HTMLElement>('.ax-trace-item.is-left');
-      const rightItems = container.querySelectorAll<HTMLElement>('.ax-trace-item.is-right');
-      const allItems = container.querySelectorAll<HTMLElement>('.ax-trace-item');
-      if (allItems.length > 0) {
-        const entryST = ScrollTrigger.create({
-          trigger: '[data-thread-host]',
-          start: 'top 88%',
-          once: true,
-          onEnter: () => {
-            threadStream.triggerOdometerRoll();
-            if (leftItems.length > 0) {
-              gsap.fromTo(
-                leftItems,
-                { opacity: 0, x: 14 },
-                {
-                  opacity: 1,
-                  x: 0,
-                  duration: 0.42,
-                  stagger: { amount: 0.18, ease: 'power2.out' },
-                  ease: 'power3.out',
-                  clearProps: 'opacity,transform',
-                }
-              );
-            }
-            if (rightItems.length > 0) {
-              gsap.fromTo(
-                rightItems,
-                { opacity: 0, x: -14 },
-                {
-                  opacity: 1,
-                  x: 0,
-                  duration: 0.42,
-                  stagger: { amount: 0.18, ease: 'power2.out' },
-                  ease: 'power3.out',
-                  clearProps: 'opacity,transform',
-                }
-              );
-            }
-          },
-        });
-        triggers.push(entryST);
-      }
+      const entryST = ScrollTrigger.create({
+        trigger: '[data-thread-host]',
+        start: 'top 88%',
+        once: true,
+        onEnter: () => {
+          threadEntered = true;
+          threadStream.triggerOdometerRoll();
+          const leftItems = container.querySelectorAll<HTMLElement>('.ax-trace-item.is-left');
+          const rightItems = container.querySelectorAll<HTMLElement>('.ax-trace-item.is-right');
+          if (leftItems.length > 0) {
+            gsap.fromTo(
+              leftItems,
+              { opacity: 0, x: 14 },
+              {
+                opacity: 1,
+                x: 0,
+                duration: 0.42,
+                stagger: { amount: 0.18, ease: 'power2.out' },
+                ease: 'power3.out',
+                clearProps: 'opacity,transform',
+              }
+            );
+          }
+          if (rightItems.length > 0) {
+            gsap.fromTo(
+              rightItems,
+              { opacity: 0, x: -14 },
+              {
+                opacity: 1,
+                x: 0,
+                duration: 0.42,
+                stagger: { amount: 0.18, ease: 'power2.out' },
+                ease: 'power3.out',
+                clearProps: 'opacity,transform',
+              }
+            );
+          }
+        },
+      });
+      triggers.push(entryST);
     }, container);
   } else {
     onReducedScroll = () => {
@@ -585,6 +615,7 @@ export function mountHomeView(container: HTMLElement, deps: HomeViewDeps): Mount
 
   return {
     destroy() {
+      destroyed = true;
       liveFeedAbort.abort();
       window.clearTimeout(preloaderSafetyTimer);
       window.clearTimeout(resizeRefreshTimer);

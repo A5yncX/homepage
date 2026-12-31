@@ -1,15 +1,7 @@
 /**
- * ASYNCX Realistic 24-Month Archive Dataset (72 Entries: 2025-01 -> 2026-12)
- * Distribution:
- *  - 28 Music (NetEase / Bandcamp — Ryuichi Sakamoto, Sakuzyo, Daft Punk, Ichiko Aoba,
- *    Kenshi Yonezu, Nujabes, Boards of Canada, Ólafur Arnalds, Max Richter, C418,
- *    Mili, Susumu Hirasawa, Autechre, Aphex Twin, Vangelis, Kiasmos, Nils Frahm, etc.)
- *  - 16 Blog (Design systems, WebGL/motion, Astro/CF Workers, GoToSocial/NAS, E-ink/hardware)
- *  - 16 Fedi (@i@a-x.fyi concise observations, devices, cats, late-night reading notes)
- *  - 12 Garmin / Focus (5km/10km runs, daily steps, sleep, RHR, iOS Focus Deep Work slices)
- *
- * Normalized timeline coordinate `t ∈ [0.02 .. 0.98]` maps chronologically from
- * 2025-01-01 (`0.0`) to 2026-12-31 (`1.0`).
+ * ASYNCX Timeline Data Types & Dynamic Scale Helpers
+ * Zero hardcoded or mock entries — all timeline data is hydrated live from
+ * `https://now-api.asyncx.top/api/latest.json` via `src/data/live-feed.ts`.
  */
 
 export type TapeSource = 'music' | 'blog' | 'fedi' | 'garmin';
@@ -20,7 +12,9 @@ export interface TapeEntry {
   sourceLabel: string;
   dateLabel: string;
   time: string;
-  /** Normalized position [0..1] along the chronological tape */
+  /** Exact UTC epoch timestamp (ms) for deterministic sorting and dynamic scale placement */
+  timestampMs: number;
+  /** Normalized position [0.02..0.98] along the chronological tape */
   t: number;
   /** Lane: -2 far top, -1 near top, 1 near bottom, 2 far bottom */
   lane: -2 | -1 | 1 | 2;
@@ -29,9 +23,7 @@ export interface TapeEntry {
   isPile?: boolean;
   clusterCount?: number;
   isChain?: boolean;
-  essayId?: string;
   externalUrl?: string;
-  isMock?: boolean;
   metricValue?: string;
   metricUnit?: string;
   metricCaption?: string;
@@ -47,991 +39,116 @@ export interface RulerTick {
   major?: boolean;
 }
 
-const START_MS = Date.UTC(2025, 0, 1);
-const END_MS = Date.UTC(2026, 11, 31, 23, 59);
-const SPAN_MS = END_MS - START_MS;
-
-function dateToT(isoDate: string, time = '12:00'): number {
-  const [y, m, d] = isoDate.split('-').map(Number);
-  const [hh, mm] = time.split(':').map(Number);
-  const ms = Date.UTC(y, m - 1, d, hh || 12, mm || 0);
-  const raw = (ms - START_MS) / SPAN_MS;
-  return Number((0.02 + Math.max(0, Math.min(1, raw)) * 0.96).toFixed(4));
+export interface MinimapMarker {
+  frac: number;
+  label: string;
 }
 
-function makeMonoSleeveUri(label: string, code: string, accent = '#37D0FF'): string {
-  const safeLabel = label.replace(/[<>&"'#]/g, '').slice(0, 16);
-  const safeCode = code.replace(/[<>&"'#]/g, '').slice(0, 10);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" fill="#0B1119"/><rect x="8" y="8" width="112" height="112" fill="none" stroke="#1D3244" stroke-width="1"/><circle cx="64" cy="58" r="28" fill="none" stroke="#2C4C66" stroke-width="1.2"/><circle cx="64" cy="58" r="9" fill="none" stroke="${accent}" stroke-width="1.4"/><circle cx="64" cy="58" r="2" fill="#E8F4FA"/><line x1="16" y1="98" x2="112" y2="98" stroke="#1D3244" stroke-width="1"/><text x="16" y="112" fill="#A9C0D1" font-family="monospace" font-size="8">${safeLabel}</text><text x="112" y="22" text-anchor="end" fill="#7F9BB0" font-family="monospace" font-size="7.5">${safeCode}</text></svg>`;
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+const MONTH_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const TZ_OFFSET_MS = 8 * 3_600_000; // Asia/Shanghai (UTC+8)
+
+export function getEntriesTimeBounds(entries: TapeEntry[]): { minMs: number; maxMs: number; spanMs: number } | null {
+  if (entries.length === 0) return null;
+  let minMs = entries[0].timestampMs;
+  let maxMs = entries[0].timestampMs;
+  for (let i = 1; i < entries.length; i++) {
+    const ms = entries[i].timestampMs;
+    if (ms < minMs) minMs = ms;
+    if (ms > maxMs) maxMs = ms;
+  }
+  return { minMs, maxMs, spanMs: Math.max(86_400_000, maxMs - minMs) };
 }
 
-const SLEEVE_BOC = makeMonoSleeveUri('BOARDS OF CAN.', 'WARP-04');
-const SLEEVE_NUJABES = makeMonoSleeveUri('MODAL SOUL', 'HYDE-05');
-const SLEEVE_OLAFUR = makeMonoSleeveUri('RE:MEMBER', 'ERASED');
-const SLEEVE_HIRASAWA = makeMonoSleeveUri('PAPRIKA OST', 'TESLA');
-const SLEEVE_APHEX = makeMonoSleeveUri('SAW 85-92', 'R&S-92');
-const SLEEVE_VANGELIS = makeMonoSleeveUri('BLADE RUNNER', 'ESPER', '#FF8A2A');
-
-interface RawEntry extends Omit<TapeEntry, 't' | 'lane'> {
-  lane?: -2 | -1 | 1 | 2;
+function msToT(ms: number, minMs: number, spanMs: number): number {
+  const norm = Math.max(0, Math.min(1, (ms - minMs) / spanMs));
+  return Number((0.02 + norm * 0.96).toFixed(4));
 }
 
-const LANES: Array<-2 | -1 | 1 | 2> = [-1, 1, -2, 2];
+/**
+ * Generates dynamic chronological ruler ticks directly from the hydrated real entry timestamps.
+ */
+export function buildDynamicRulerTicks(entries: TapeEntry[]): RulerTick[] {
+  const bounds = getEntriesTimeBounds(entries);
+  if (!bounds) return [];
 
-const RAW_ENTRIES: RawEntry[] = [
-  // ===================== 2025 JAN – JUN =====================
-  {
-    id: 'tp-01',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2025-01-12',
-    time: '23:14',
-    summary: 'Boards of Canada — Dayvan Cowboy (The Campfire Headphase)',
-    thumb: SLEEVE_BOC,
-    peekTitle: 'Dayvan Cowboy — Boards of Canada',
-    peekBody: '复古模拟合成器与失真原声吉他在冬夜里缓缓推开，像旧录像带里的深蓝海岸线。',
-    peekMeta: ['NETEASE CLOUD', '05:00'],
-  },
-  {
-    id: 'tp-02',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2025-01-27',
-    time: '15:40',
-    essayId: 'log-056',
-    summary: '在群晖 NAS 上用 Docker Compose 搭一套零维护的自托管基础设施',
-    peekTitle: 'LOG.056 · 自托管基础架构笔记',
-    peekBody: '记录把 Vaultwarden、Navidrome、FreshRSS 与自动增量快照收敛到一套声明式 Compose 模板的完整实践。',
-    peekMeta: ['BLOG', '2025-01-27'],
-  },
-  {
-    id: 'tp-03',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2025-02-09',
-    time: '21:08',
-    summary: '给旧 Kindle Oasis 刷了 KOReader，全屏无边距排版配自定义方正字体终于舒服了。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '折腾完墨水屏的页边距、行距与状态栏隐藏逻辑，发现阅读工具最好的状态就是让你彻底忘记软件本身的存在。',
-    peekMeta: ['FEDI', '2025-02-09'],
-  },
-  {
-    id: 'tp-04',
-    source: 'garmin',
-    sourceLabel: 'GARMIN',
-    dateLabel: '2025-02-22',
-    time: '07:32',
-    isMock: true,
-    metricValue: '6.4',
-    metricUnit: 'km',
-    metricCaption: '33:18 · 56 bpm RHR · Winter Base Run',
-    summary: '6.4 km Run · 33:18 · 56 bpm RHR · Winter Base Run',
-    peekTitle: 'Garmin Morning Run',
-    peekBody: '冬日低温有氧慢跑 6.4 km，心率稳定在 Zone 2，配速 5\'12"/km。',
-    peekMeta: ['GARMIN', '2025-02-22'],
-  },
-  {
-    id: 'tp-05',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2025-03-04',
-    time: '00:42',
-    summary: 'Nujabes — Feather (Modal Soul)',
-    thumb: SLEEVE_NUJABES,
-    peekTitle: 'Feather — Nujabes',
-    peekBody: '深夜写完脚本单曲循环《Modal Soul》，温暖爵士钢琴切片总能把紧绷的注意力放回地面。',
-    peekMeta: ['NETEASE CLOUD', '02:55'],
-  },
-  {
-    id: 'tp-06',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2025-03-19',
-    time: '19:15',
-    essayId: 'log-057',
-    summary: '为什么我放弃重型 Mastodon 实例，转向单人 GoToSocial',
-    peekTitle: 'LOG.057 · GoToSocial 迁移纪实',
-    peekBody: '内存占用从 2.4 GB 降到 85 MB，静态二进制加 SQLite 让个人联邦宇宙节点彻底轻盈可控。',
-    peekMeta: ['BLOG', '2025-03-19'],
-  },
-  {
-    id: 'tp-07',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2025-03-29',
-    time: '14:22',
-    summary: '楼下那只三花猫今天居然主动蹲在键盘盒子旁边睡了一整个下午。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '春分刚过窗台晒得很暖，猫占走了半张桌子，我也顺理成章少写了两小时无用代码。',
-    peekMeta: ['FEDI', '2025-03-29'],
-  },
-  {
-    id: 'tp-08',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2025-04-06',
-    time: '22:18',
-    summary: 'Ólafur Arnalds — saman (re:member)',
-    thumb: SLEEVE_OLAFUR,
-    peekTitle: 'saman — Ólafur Arnalds',
-    peekBody: '毛毡钢琴极近距离拾音的机械敲击声，与极简网页里的细线纹理有着奇妙的质感共鸣。',
-    peekMeta: ['NETEASE CLOUD', '02:13'],
-  },
-  {
-    id: 'tp-09',
-    source: 'garmin',
-    sourceLabel: 'FOCUS',
-    dateLabel: '2025-04-17',
-    time: '11:30',
-    isMock: true,
-    metricValue: '185',
-    metricUnit: 'min',
-    metricCaption: 'Deep Work Block · Zero Interruptions · iOS Focus',
-    summary: '185 min Deep Work · Zero Interruptions · iOS Focus',
-    peekTitle: 'iOS Focus Deep Work',
-    peekBody: '连续三小时无打断架构推演，手机自动切换工作专注模式并屏蔽所有非核心推送。',
-    peekMeta: ['FOCUS', '2025-04-17'],
-  },
-  {
-    id: 'tp-10',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2025-04-28',
-    time: '16:50',
-    essayId: 'log-058',
-    summary: 'Cloudflare Workers + R2 打造亚百毫秒个人静态资产边缘分发',
-    peekTitle: 'LOG.058 · 边缘静态分发实践',
-    peekBody: '通过不可变内容哈希缓存策略与零源站回源，把个人博客图片与字体首字节稳定压进 60ms。',
-    peekMeta: ['BLOG', '2025-04-28'],
-  },
-  {
-    id: 'tp-11',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2025-05-05',
-    time: '20:45',
-    summary: 'Max Richter — On the Nature of Daylight (The Blue Notebooks)',
-    peekTitle: 'On the Nature of Daylight — Max Richter',
-    peekBody: '五声部弦乐在极缓慢的循环里层层叠厚，适合在雨天把所有终端窗口都最小化静听。',
-    peekMeta: ['NETEASE CLOUD', '06:11'],
-  },
-  {
-    id: 'tp-12',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2025-05-14',
-    time: '23:51',
-    summary: '重读《设计中的设计》，原研哉讲“白”不是没有颜色，而是接纳信息的容器。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '夜读随记：界面里每多加一条分割线或一个徽章，都是在跟真正的内容抢呼吸空间。',
-    peekMeta: ['FEDI', '2025-05-14'],
-  },
-  {
-    id: 'tp-13',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2025-05-26',
-    time: '18:09',
-    summary: 'C418 — Taswell (Minecraft Volume Beta)',
-    peekTitle: 'Taswell — C418',
-    peekBody: '长达八分钟的环境电子史诗，前奏像星云缓缓展开，中段清脆合成器恰到好处。',
-    peekMeta: ['NETEASE CLOUD', '08:35'],
-  },
-  {
-    id: 'tp-14',
-    source: 'garmin',
-    sourceLabel: 'GARMIN',
-    dateLabel: '2025-06-03',
-    time: '06:55',
-    isMock: true,
-    metricValue: '10.0',
-    metricUnit: 'km',
-    metricCaption: '51:24 · 53 bpm RHR · Pace 5\'08"/km',
-    summary: '10.0 km Run · 51:24 · 53 bpm RHR · Pace 5\'08"/km',
-    peekTitle: 'Garmin 10K Tempo',
-    peekBody: '初夏清晨滨江 10 公里节奏跑，后半程负配速完成，静息心率降至 53 bpm。',
-    peekMeta: ['GARMIN', '2025-06-03'],
-  },
-  {
-    id: 'tp-15',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2025-06-15',
-    time: '21:20',
-    essayId: 'log-059',
-    summary: '中文字体子集化与 WOFF2 压缩：把工业等宽与正文字体压到 35KB',
-    peekTitle: 'LOG.059 · Web 字体工程优化',
-    peekBody: '结合 fonttools 字符范围切分与 unicode-range 按需加载，彻底消除首屏字体闪烁。',
-    peekMeta: ['BLOG', '2025-06-15'],
-  },
-  {
-    id: 'tp-16',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2025-06-27',
-    time: '23:05',
-    summary: 'Susumu Hirasawa — The Girl in Byakkoya (Paprika OST)',
-    thumb: SLEEVE_HIRASAWA,
-    peekTitle: '白虎野の娘 — 平沢進',
-    peekBody: '平泽进标志性的高密度合成器合唱，像一列冲进梦境高架桥的午夜电车。',
-    peekMeta: ['NETEASE CLOUD', '04:50'],
-  },
+  const { minMs, maxMs, spanMs } = bounds;
+  const startLocal = new Date(minMs + TZ_OFFSET_MS);
+  const endLocal = new Date(maxMs + TZ_OFFSET_MS);
 
-  // ===================== 2025 JUL – DEC =====================
-  {
-    id: 'tp-17',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2025-07-08',
-    time: '13:12',
-    summary: '把主力键盘轴体换回了轻压力静音线性轴，午后写长文手感像在厚道林纸上滑行。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '客制化折腾了一圈还是回归克制与安静，打字声音降下来之后思绪反而更连贯。',
-    peekMeta: ['FEDI', '2025-07-08'],
-  },
-  {
-    id: 'tp-18',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2025-07-19',
-    time: '21:44',
-    summary: 'Mili — world.execute(me); (Miracle Milk)',
-    peekTitle: 'world.execute(me); — Mili',
-    peekBody: '代码语义与精致爵士流行编曲的绝妙融合，每次重构核心状态机都会想起这首。',
-    peekMeta: ['NETEASE CLOUD', '03:31'],
-  },
-  {
-    id: 'tp-19',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2025-08-02',
-    time: '17:30',
-    essayId: 'log-060',
-    summary: '给 Obsidian + Quartz 写一套自动化双向图谱与数字花园构建管线',
-    peekTitle: 'LOG.060 · 数字花园自动化管线',
-    peekBody: '梳理知识库从本地 Markdown 撰写、脱敏过滤、链接校验到静态部署的零人工链路。',
-    peekMeta: ['BLOG', '2025-08-02'],
-  },
-  {
-    id: 'tp-20',
-    source: 'garmin',
-    sourceLabel: 'GARMIN',
-    dateLabel: '2025-08-14',
-    time: '08:10',
-    isMock: true,
-    metricValue: '11,840',
-    metricUnit: 'steps',
-    metricCaption: '8h 04m sleep · Sleep Score 91 · Active Recovery',
-    summary: '11,840 steps · 8h 04m sleep · Sleep Score 91',
-    peekTitle: 'Garmin Daily Recovery',
-    peekBody: '全天步行 11,840 步，夜间深度睡眠达 2h 06m，体能电量晨起 96%。',
-    peekMeta: ['GARMIN', '2025-08-14'],
-  },
-  {
-    id: 'tp-21',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2025-08-25',
-    time: '23:36',
-    summary: 'Aphex Twin — Xtal (Selected Ambient Works 85-92)',
-    thumb: SLEEVE_APHEX,
-    peekTitle: 'Xtal — Aphex Twin',
-    peekBody: '九十年代初磁带质感的氛围电音里程碑，朦胧底噪里透着极度清澈的旋律骨架。',
-    peekMeta: ['NETEASE CLOUD', '04:54'],
-  },
-  {
-    id: 'tp-22',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2025-09-04',
-    time: '22:19',
-    summary: '清理了一遍 RSS 订阅，从 140 个源精简到 28 个真正会逐字读完的独立博客。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '信息摄入和界面排版一样需要留白，少即是多的红利往往在一个月后才显现。',
-    peekMeta: ['FEDI', '2025-09-04'],
-  },
-  {
-    id: 'tp-23',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2025-09-16',
-    time: '20:05',
-    essayId: 'log-061',
-    summary: '深入 GLSL 域扭曲：如何在单次片元着色里画出不廉价的流体光场',
-    peekTitle: 'LOG.061 · GLSL 域扭曲流体光场',
-    peekBody: '对比多层正弦叠加与 FBM 噪声的 GPU 帧耗，用可控低饱和冷青与细微颗粒彻底告别塑料渐变。',
-    peekMeta: ['BLOG', '2025-09-16'],
-  },
-  {
-    id: 'tp-24',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2025-09-28',
-    time: '19:40',
-    summary: 'Kiasmos — Looped (Kiasmos)',
-    peekTitle: 'Looped — Kiasmos',
-    peekBody: '冰岛极简微屋电子，精准的四拍律动叠加细腻弦乐，写 CSS 网格时的绝佳节拍器。',
-    peekMeta: ['NETEASE CLOUD', '06:01'],
-  },
-  {
-    id: 'tp-25',
-    source: 'garmin',
-    sourceLabel: 'GARMIN',
-    dateLabel: '2025-10-07',
-    time: '07:18',
-    isMock: true,
-    metricValue: '8.1',
-    metricUnit: 'km',
-    metricCaption: '40:52 · 54 bpm RHR · Autumn Crisp Morning',
-    summary: '8.1 km Run · 40:52 · 54 bpm RHR · Autumn Morning',
-    peekTitle: 'Garmin Autumn Run',
-    peekBody: '秋晨 14°C 舒爽跑完 8.1 km，步频稳定 182 spm。',
-    peekMeta: ['GARMIN', '2025-10-07'],
-  },
-  {
-    id: 'tp-26',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2025-10-18',
-    time: '16:42',
-    summary: '把旧树莓派接上 4.2 寸黑白墨水屏做成桌面日程与监听指标牌，一星期才充一次电。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '刷新率低反而是优点，它强迫你只展示真正值得停留在视野边缘的 3 个数字。',
-    peekMeta: ['FEDI', '2025-10-18'],
-  },
-  {
-    id: 'tp-27',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2025-10-29',
-    time: '23:12',
-    summary: 'Vangelis — Blade Runner Blues (Blade Runner OST)',
-    thumb: SLEEVE_VANGELIS,
-    peekTitle: 'Blade Runner Blues — Vangelis',
-    peekBody: 'CS-80 模拟合成器拉出的绵长雨夜情绪，赛博雨幕与黑曜石界面底色天然同频。',
-    peekMeta: ['NETEASE CLOUD', '08:54'],
-  },
-  {
-    id: 'tp-28',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2025-11-11',
-    time: '14:30',
-    essayId: 'log-062',
-    summary: 'Astro 静态站点如何优雅隔离交互岛与零 JS 阅读正文',
-    peekTitle: 'LOG.062 · Astro Islands 实践',
-    peekBody: '把文章正文保持 0 KB 客户端脚本，仅对目录高亮与图片灯箱按需水合。',
-    peekMeta: ['BLOG', '2025-11-11'],
-  },
-  {
-    id: 'tp-29',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2025-11-23',
-    time: '21:55',
-    summary: 'Autechre — Bike (Incunabula)',
-    peekTitle: 'Bike — Autechre',
-    peekBody: '几何感极强的精密节奏编程，清冷克制得像瑞士网格里的 1px 细线。',
-    peekMeta: ['NETEASE CLOUD', '07:57'],
-  },
-  {
-    id: 'tp-30',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2025-12-04',
-    time: '23:02',
-    summary: '发现好动效的秘诀从来不是“加更多动画”，而是把 8 个同时乱动的部件删到只剩 1 个主角。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '读完编舞规范后重新审视旧 Demo，砍掉一半装饰动画后页面反而立刻高级了起来。',
-    peekMeta: ['FEDI', '2025-12-04'],
-  },
-  {
-    id: 'tp-31',
-    source: 'garmin',
-    sourceLabel: 'FOCUS',
-    dateLabel: '2025-12-16',
-    time: '10:40',
-    isMock: true,
-    metricValue: '240',
-    metricUnit: 'min',
-    metricCaption: 'Year-End Refactor Sprint · iOS Focus Deep Work',
-    summary: '240 min Deep Work · Year-End Refactor Sprint',
-    peekTitle: 'Focus Session · 4h Block',
-    peekBody: '完成跨站设计令牌统一重构，4 小时零切换上下文。',
-    peekMeta: ['FOCUS', '2025-12-16'],
-  },
-  {
-    id: 'tp-32',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2025-12-28',
-    time: '22:48',
-    summary: 'Nils Frahm — Says (Spaces)',
-    peekTitle: 'Says — Nils Frahm',
-    peekBody: '一段 Juno-60 琶音从近乎无声一直推进到震撼全场，极致的克制与张力控制。',
-    peekMeta: ['NETEASE CLOUD', '08:18'],
-  },
+  const ticks: RulerTick[] = [];
+  let y = startLocal.getUTCFullYear();
+  let m = startLocal.getUTCMonth();
+  const endY = endLocal.getUTCFullYear();
+  const endM = endLocal.getUTCMonth();
 
-  // ===================== 2026 JAN – JUN =====================
-  {
-    id: 'tp-33',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2026-01-09',
-    time: '16:15',
-    essayId: 'log-063',
-    summary: '2026 年度个人数字资产盘点：域名、备份与离线归档策略',
-    peekTitle: 'LOG.063 · 2026 数字资产盘点',
-    peekBody: '整理 3-2-1 异地冷备、Restic 加密快照以及所有公开内容的单文件静态归档方案。',
-    peekMeta: ['BLOG', '2026-01-09'],
-  },
-  {
-    id: 'tp-34',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-01-21',
-    time: '20:16',
-    summary: 'Ryuichi Sakamoto — Merry Christmas Mr. Lawrence (1996)',
-    thumb: './media/sakamoto-bw.jpg',
-    peekTitle: 'Merry Christmas Mr. Lawrence — 坂本龙一',
-    peekBody: '钢琴独奏版去除了所有多余编排，只剩纯粹的触键颗粒与余韵。',
-    peekMeta: ['NETEASE CLOUD', '04:42'],
-  },
-  {
-    id: 'tp-35',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2026-02-02',
-    time: '19:33',
-    summary: '给桌搭补了一条 4000K 屏幕挂灯，深夜只留桌面微光时 OLED 暗色界面对比度太迷人了。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '环境光和屏幕亮度匹配好之后，暗色模式再也不会出现刺眼的文字光晕。',
-    peekMeta: ['FEDI', '2026-02-02'],
-  },
-  {
-    id: 'tp-36',
-    source: 'garmin',
-    sourceLabel: 'GARMIN',
-    dateLabel: '2026-02-15',
-    time: '07:45',
-    isMock: true,
-    metricValue: '7.5',
-    metricUnit: 'km',
-    metricCaption: '37:40 · 53 bpm RHR · Pace 5\'01"/km',
-    summary: '7.5 km Run · 37:40 · 53 bpm RHR · Pace 5\'01"/km',
-    peekTitle: 'Garmin Morning Run',
-    peekBody: '节后恢复跑 7.5 km，整体体感轻快，心率漂移小于 3%。',
-    peekMeta: ['GARMIN', '2026-02-15'],
-  },
-  {
-    id: 'tp-37',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-02-26',
-    time: '23:20',
-    summary: 'Sakuzyo — Altale (Cytus / Deemo)',
-    thumb: './media/axion-cover.jpg',
-    peekTitle: 'Altale — Sakuzyo (削除)',
-    peekBody: '八音盒与弦乐交织出精致而微凉的童话感，削除在旋律结构上的辨识度无可替代。',
-    peekMeta: ['NETEASE CLOUD', '02:38'],
-  },
-  {
-    id: 'tp-38',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2026-03-10',
-    time: '15:05',
-    essayId: 'log-064',
-    summary: '用单层 SVG 实现高信息密度时间轴缩略图：拒绝视觉噪音的图表设计',
-    peekTitle: 'LOG.064 · 单层 SVG 密度图设计',
-    peekBody: '去掉多余坐标网格与发光滤镜，只用严格等比高度与 6 级单色明度梯诚实编码时间密度。',
-    peekMeta: ['BLOG', '2026-03-10'],
-  },
-  {
-    id: 'tp-39',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2026-03-22',
-    time: '11:48',
-    summary: '周末把家里局域网升级到全 2.5GbE，从 NAS 直接剪 4K 素材终于像在本地 NVMe 一样顺。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '顺手把交换机和光猫理线重新绑了一遍，强迫症得到极大治愈。',
-    peekMeta: ['FEDI', '2026-03-22'],
-  },
-  {
-    id: 'tp-40',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-04-03',
-    time: '21:14',
-    summary: 'Daft Punk — Son of Flynn (TRON: Legacy OST)',
-    peekTitle: 'Son of Flynn — Daft Punk',
-    peekBody: '短小精悍的琶音推进，仿佛瞬间滑进黑曜石网格的光学高速通道。',
-    peekMeta: ['NETEASE CLOUD', '01:35'],
-  },
-  {
-    id: 'tp-41',
-    source: 'garmin',
-    sourceLabel: 'GARMIN',
-    dateLabel: '2026-04-16',
-    time: '06:50',
-    isMock: true,
-    metricValue: '12,610',
-    metricUnit: 'steps',
-    metricCaption: '7h 52m sleep · VO2 Max 51 · Peak Readiness',
-    summary: '12,610 steps · 7h 52m sleep · VO2 Max 51',
-    peekTitle: 'Garmin Readiness Peak',
-    peekBody: 'VO2 Max 刷新到 51，训练准备度 94，状态极佳。',
-    peekMeta: ['GARMIN', '2026-04-16'],
-  },
-  {
-    id: 'tp-42',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2026-04-29',
-    time: '18:45',
-    essayId: 'log-065',
-    summary: 'GSAP Flip 与可打断动效工程：如何让高频点击永不卡死状态机',
-    peekTitle: 'LOG.065 · 可打断动效工程',
-    peekBody: '分享单时钟进度代理与中途平滑反向接管模式，彻底消灭快速连点导致的残影和透明卡死。',
-    peekMeta: ['BLOG', '2026-04-29'],
-  },
-  {
-    id: 'tp-43',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-05-09',
-    time: '22:30',
-    summary: 'Ichiko Aoba — Asleep Among Endives (Windswept Adan)',
-    peekTitle: 'Asleep Among Endives — 青叶市子',
-    peekBody: '古典吉他与轻盈气息像海风拂过夏夜窗纱，几乎听不见任何制作痕迹。',
-    peekMeta: ['NETEASE CLOUD', '04:08'],
-  },
-  {
-    id: 'tp-44',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2026-05-20',
-    time: '23:18',
-    summary: '写完一个 0 依赖的单文件离线 HTML 打包器，双击本地就能跑满 WebGL2 和自定义字体。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '对个人作品来说，脱离服务器也能 10 年后打开如初，本身就是一种浪漫的可靠性。',
-    peekMeta: ['FEDI', '2026-05-20'],
-  },
-  {
-    id: 'tp-45',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-06-02',
-    time: '19:05',
-    summary: 'Nujabes — Aruarian Dance (Samurai Champloo)',
-    thumb: SLEEVE_NUJABES,
-    peekTitle: 'Aruarian Dance — Nujabes',
-    peekBody: '永不过时的循环吉他律动，傍晚散步时耳机里最稳妥的配乐。',
-    peekMeta: ['NETEASE CLOUD', '04:10'],
-  },
-  {
-    id: 'tp-46',
-    source: 'garmin',
-    sourceLabel: 'FOCUS',
-    dateLabel: '2026-06-14',
-    time: '14:20',
-    isMock: true,
-    metricValue: '150',
-    metricUnit: 'min',
-    metricCaption: 'Shader Math & Matrix Review · iOS Focus Deep Work',
-    summary: '150 min Deep Work · Shader Math & Matrix Review',
-    peekTitle: 'Focus · Shader Session',
-    peekBody: '集中推导各向同性 UV 旋转矩阵与像素抗锯齿 SDF 细线公式。',
-    peekMeta: ['FOCUS', '2026-06-14'],
-  },
-  {
-    id: 'tp-47',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2026-06-25',
-    time: '20:40',
-    essayId: 'log-066',
-    summary: '为什么个人主页应该像一块精密机械表盘，而不是营销落地页',
-    peekTitle: 'LOG.066 · 拒绝模板化落地页',
-    peekBody: '拆解如何用时间轴统一承载博客、听歌、动态与穿戴足迹，去掉所有假按钮和空洞标语。',
-    peekMeta: ['BLOG', '2026-06-25'],
-  },
+  // Safety bound so malformed dates can never cause an unbounded loop
+  let guard = 0;
+  while ((y < endY || (y === endY && m <= endM)) && guard < 120) {
+    guard++;
+    const tickMs = Date.UTC(y, m, 1, 0, 0) - TZ_OFFSET_MS;
+    if (tickMs >= minMs - 15 * 86_400_000 && tickMs <= maxMs + 86_400_000) {
+      const isQuarter = m % 3 === 0;
+      const mon = MONTH_UPPER[m] ?? String(m + 1);
+      ticks.push({
+        t: msToT(Math.max(minMs, Math.min(maxMs, tickMs)), minMs, spanMs),
+        label: isQuarter ? `${y} ${mon}` : mon,
+        major: isQuarter,
+      });
+    }
+    m++;
+    if (m > 11) {
+      m = 0;
+      y++;
+    }
+  }
 
-  // ===================== 2026 JUL – OCT =====================
-  {
-    id: 'tp-48',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-07-06',
-    time: '23:11',
-    summary: 'Boards of Canada — Roygbiv (Music Has the Right to Children)',
-    thumb: SLEEVE_BOC,
-    peekTitle: 'Roygbiv — Boards of Canada',
-    peekBody: '两分半钟浓缩了最纯粹的模拟贝斯线和温暖怀旧感。',
-    peekMeta: ['NETEASE CLOUD', '02:31'],
-  },
-  {
-    id: 'tp-49',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2026-07-18',
-    time: '15:05',
-    summary: '把家里阳台的龟背竹换了大盆，新抽出的那片叶子裂背特别工整。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '盯着屏幕久了看看植物新叶的几何分叉，眼睛能立刻松弛下来。',
-    peekMeta: ['FEDI', '2026-07-18'],
-  },
-  {
-    id: 'tp-50',
-    source: 'garmin',
-    sourceLabel: 'GARMIN',
-    dateLabel: '2026-07-30',
-    time: '06:38',
-    isMock: true,
-    metricValue: '5.8',
-    metricUnit: 'km',
-    metricCaption: '29:04 · 54 bpm RHR · Summer Dawn Run',
-    summary: '5.8 km Run · 29:04 · 54 bpm RHR · Summer Dawn Run',
-    peekTitle: 'Garmin Dawn Run',
-    peekBody: '趁盛夏升温前六点半完赛 5.8 km，平均配速 5\'00"/km。',
-    peekMeta: ['GARMIN', '2026-07-30'],
-  },
-  {
-    id: 'tp-51',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-08-10',
-    time: '22:02',
-    summary: 'Kenshi Yonezu — KICK BACK (LOST CORNER)',
-    peekTitle: 'KICK BACK — 米津玄师',
-    peekBody: '高能量失真贝斯切入，适合在攻克棘手编译报错前给自己打一针强心剂。',
-    peekMeta: ['NETEASE CLOUD', '03:13'],
-  },
-  {
-    id: 'tp-52',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2026-08-22',
-    time: '17:50',
-    essayId: 'log-067',
-    summary: 'WCAG AAA 暗色界面调色手记：如何兼顾极暗黑曜石与长时间阅读舒适度',
-    peekTitle: 'LOG.067 · 暗色高对比度调色',
-    peekBody: '给出从 18.11:1 主字到 6.51:1 辅助注脚的完整亮度阶梯，并解释为什么绝不在亮橙色上写白字。',
-    peekMeta: ['BLOG', '2026-08-22'],
-  },
-  {
-    id: 'tp-53',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2026-09-02',
-    time: '21:40',
-    summary: '试了三款终端字体后还是回到 Share Tech Mono + Chakra Petch，棱角切面辨识度拉满。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '等宽数字 `tabular-nums` 对齐时间轴刻度时强迫症极度舒适。',
-    peekMeta: ['FEDI', '2026-09-02'],
-  },
-  {
-    id: 'tp-54',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-09-14',
-    time: '23:44',
-    summary: 'Ryuichi Sakamoto — fullmoon (async)',
-    thumb: './media/sakamoto-bw.jpg',
-    peekTitle: 'fullmoon — Ryuichi Sakamoto',
-    peekBody: '多语种朗诵《遮蔽的天空》选段缓缓沉入低频嗡鸣，关于时间流逝的终极注脚。',
-    peekMeta: ['NETEASE CLOUD', '04:41'],
-  },
-  {
-    id: 'tp-55',
-    source: 'garmin',
-    sourceLabel: 'GARMIN',
-    dateLabel: '2026-09-25',
-    time: '07:12',
-    isMock: true,
-    metricValue: '10.2',
-    metricUnit: 'km',
-    metricCaption: '50:48 · 52 bpm RHR · Sub-50 Pace Push',
-    summary: '10.2 km Run · 50:48 · 52 bpm RHR · Sub-50 Push',
-    peekTitle: 'Garmin 10K PB Attempt',
-    peekBody: '九月秋凉状态拉满，10.2 km 均速 4\'58"/km，静息心率 52 bpm。',
-    peekMeta: ['GARMIN', '2026-09-25'],
-  },
-  {
-    id: 'tp-56',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2026-10-08',
-    time: '16:10',
-    essayId: 'log-068',
-    summary: '把自建服务统一接入 Tailscale + 内网反向代理：零公网暴露运维指南',
-    peekTitle: 'LOG.068 · 零暴露内网组网',
-    peekBody: '关闭所有非必要公网端口，只保留边缘静态站点对外，私有工具全部走 WireGuard 加密隧道。',
-    peekMeta: ['BLOG', '2026-10-08'],
-  },
-  {
-    id: 'tp-57',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-10-19',
-    time: '20:25',
-    summary: 'Ólafur Arnalds — Near Light (Living Room Songs)',
-    thumb: SLEEVE_OLAFUR,
-    peekTitle: 'Near Light — Ólafur Arnalds',
-    peekBody: '钢琴与弦乐在轻拍节拍里透出一束微弱却坚定的冷白晨光。',
-    peekMeta: ['NETEASE CLOUD', '03:28'],
-  },
-  {
-    id: 'tp-58',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2026-10-30',
-    time: '22:50',
-    summary: '晚上把一台老 MacBook 的电池自己换好了，跑 Linux 当 SSH 跳板与编译机依然流畅。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '拆开背板清完灰那一刻，感觉旧硬件又多续了三年寿命。',
-    peekMeta: ['FEDI', '2026-10-30'],
-  },
+  // Always include the latest real timestamp anchor at the right end of the ruler
+  const dd = String(endLocal.getUTCDate()).padStart(2, '0');
+  const wd = DAY_SHORT[endLocal.getUTCDay()] ?? '';
+  ticks.push({
+    t: 0.98,
+    label: `${dd} ${wd}`,
+    major: true,
+  });
 
-  // ===================== 2026 NOV – DEC (Dense High-Detail Recent Cluster) =====================
-  {
-    id: 'tp-59',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-11-05',
-    time: '21:18',
-    summary: 'Daft Punk — Solar Sailer (TRON: Legacy OST)',
-    peekTitle: 'Solar Sailer — Daft Punk',
-    peekBody: '缓慢漂浮的冰蓝合成器铺底，像一艘无声穿过网格深空的太阳帆船。',
-    peekMeta: ['NETEASE CLOUD', '02:42'],
-  },
-  {
-    id: 'tp-60',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2026-11-11',
-    time: '14:20',
-    essayId: 'log-071',
-    summary: '单文件零闪烁双域主题核心的跨站复用笔记',
-    peekTitle: 'LOG.069 · 跨站主题核心复用',
-    peekBody: '把主题令牌与零 FOUC 启动脚本解耦成独立核心，在主站、博客与数字花园之间无缝共享。',
-    peekMeta: ['BLOG', '2026-11-11'],
-  },
-  {
-    id: 'tp-61',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2026-11-17',
-    time: '22:05',
-    summary: '在咖啡馆偶遇一只趴在暖气片上的橘猫，全程闭着眼听我敲完三百行着色器代码。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '冬季最佳结对编程伙伴。',
-    peekMeta: ['FEDI', '2026-11-17'],
-  },
-  {
-    id: 'tp-62',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-11-22',
-    time: '21:15',
-    summary: 'Kenshi Yonezu — Lady (LOST CORNER)',
-    peekTitle: 'Lady — 米津玄师',
-    peekBody: '轻松灵动的城市流行节拍，适合午后切出编辑器走去冲一杯手冲。',
-    peekMeta: ['NETEASE CLOUD', '03:28'],
-  },
-  {
-    id: 'tp-63',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2026-11-29',
-    time: '18:05',
-    essayId: 'log-071',
-    summary: '68ch 的神圣阅读区：为什么正文排版必须对抗一切装饰性噪音',
-    peekTitle: 'LOG.070 · 68ch 神圣阅读区',
-    peekBody: '探讨长文阅读的理想行宽、行高与静止原则——页面边缘可以有呼吸感，但正文必须绝对稳重。',
-    peekMeta: ['BLOG', '2026-11-29'],
-  },
-  {
-    id: 'tp-64',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2026-12-06',
-    time: '23:10',
-    summary: '把桌面旧显示器色温校到了接近泛黄铅印纸的 5500K，夜间读长文舒服很多。',
-    peekTitle: '@i@a-x.fyi',
-    peekBody: '顺便把暗室对比度曲线重测了一遍，低灰阶层次终于不再发灰。',
-    peekMeta: ['FEDI', '2026-12-06'],
-  },
-  {
-    id: 'tp-65',
-    source: 'garmin',
-    sourceLabel: 'FOCUS',
-    dateLabel: '2026-12-10',
-    time: '15:30',
-    isMock: true,
-    metricValue: '195',
-    metricUnit: 'min',
-    metricCaption: 'Unified World-Space Rotation Physics · Deep Work',
-    summary: '195 min Deep Work · World-Space Rotation Physics',
-    peekTitle: 'iOS Focus · Motion Physics',
-    peekBody: '把 WebGL2 流体旋转矩阵和 DOM 极坐标公转统一到同一条 CustomEase 主时钟。',
-    peekMeta: ['FOCUS', '2026-12-10'],
-  },
-  {
-    id: 'tp-66',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2026-12-14',
-    time: '16:20',
-    essayId: 'log-071',
-    summary: '光学色散、阻尼弹簧与可中断交互：现代 Web 舞台的物理质感',
-    peekTitle: 'LOG.070B · 现代 Web 舞台的物理质感',
-    peekBody: '拆解如何用 GPU 合成属性和单主控时钟让复杂视图变形在任何中途点击下都能零卡顿反向接管。',
-    peekMeta: ['BLOG', '2026-12-14'],
-  },
-  {
-    id: 'tp-67',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-12-21',
-    time: '22:47',
-    summary: 'Ichiko Aoba — Porcelain (Windswept Adan)',
-    peekTitle: 'Porcelain — 青叶市子',
-    peekBody: '冬至夜里最安静的器乐与人声，像瓷器釉面上一道极细的冷光。',
-    peekMeta: ['NETEASE CLOUD', '03:52'],
-  },
-  {
-    id: 'tp-68',
-    source: 'garmin',
-    sourceLabel: 'GARMIN',
-    dateLabel: '2026-12-26',
-    time: '07:45',
-    isPile: true,
-    clusterCount: 3,
-    isMock: true,
-    metricValue: '5.2',
-    metricUnit: 'km',
-    metricCaption: '26:14 · 54 bpm RHR · Pace 5\'02"/km',
-    summary: '5.2 km Run · 26:14 · 54 bpm RHR · Pace 5\'02"/km',
-    peekTitle: 'Garmin Daily Telemetry · 2026-12-26',
-    peekBody: '户外晨跑 5.2 km，总耗时 26:14，平均配速 5\'02"/km，静息心率 54 bpm（7 日均值 55）。',
-    peekMeta: ['GARMIN', '2026-12-26'],
-  },
-  {
-    id: 'tp-69',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-12-28',
-    time: '20:30',
-    summary: 'Daft Punk — The Grid (TRON: Legacy OST)',
-    peekTitle: 'The Grid — Daft Punk',
-    peekBody: 'TRON: Legacy 原声带核心序曲，深空合成器铺底与冰蓝光感网格氛围高度同频。',
-    peekMeta: ['NETEASE CLOUD', '01:37'],
-  },
-  {
-    id: 'tp-70',
-    source: 'fedi',
-    sourceLabel: 'FEDI',
-    dateLabel: '2026-12-29',
-    time: '20:15',
-    isChain: true,
-    summary: '去掉主页框体和底栏噪音，让 [AsyncX] 在纯暗色留白里自然收束到 50% 中轴时间线。',
-    peekTitle: '@i@a-x.fyi · Thread (2)',
-    peekBody: '把多余开关和边角线彻底做减法之后，首屏与第二屏终于融成一整片黑曜石流体空间。',
-    peekThread: [
-      '1/2 — 纵向中轴 Thread 与横向 Tape 共享同一条 WebGL2 光学旋转轴线。',
-      '2/2 — 重听 async 时更确信，好的界面和环境音乐一样，大部分时间应该让负空间自己呼吸。',
-    ],
-    peekMeta: ['FEDI', '2026-12-29'],
-  },
-  {
-    id: 'tp-71',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-12-30',
-    time: '09:18',
-    summary: 'Sakuzyo — AXION (Selentia / Cytus)',
-    thumb: './media/axion-cover.jpg',
-    peekTitle: 'AXION — Sakuzyo (削除)',
-    peekBody: 'Cytus Chapter VIII 经典曲目，官方 widescreen 封面青蓝脉冲与 [AsyncX] 中 X 字母悬停背景联动。',
-    peekMeta: ['NETEASE CLOUD', '02:24'],
-  },
-  {
-    id: 'tp-72',
-    source: 'garmin',
-    sourceLabel: 'FOCUS',
-    dateLabel: '2026-12-30',
-    time: '10:15',
-    isMock: true,
-    metricValue: '9,420',
-    metricUnit: 'steps',
-    metricCaption: '7h 38m sleep · iOS Focus: Deep Work',
-    summary: '9,420 steps · 7h 38m sleep · iOS Focus: Deep Work',
-    peekTitle: 'Garmin & iOS Focus · 2026-12-30',
-    peekBody: '今日步数 9,420 / 10,000（94%），睡眠 7h 38m，当前专注模式：iOS Focus Deep Work。',
-    peekMeta: ['FOCUS', '2026-12-30'],
-  },
-  {
-    id: 'tp-73',
-    source: 'music',
-    sourceLabel: 'NETEASE',
-    dateLabel: '2026-12-30',
-    time: '10:42',
-    summary: 'Ryuichi Sakamoto — andata (async)',
-    thumb: './media/sakamoto-bw.jpg',
-    peekTitle: 'andata — Ryuichi Sakamoto',
-    peekBody: '坂本龙一《async》(2017) 开场曲。管风琴、钢琴与环境采样在深邃静默中铺展，与 [AsyncX] 中 Async 悬停黑白肖像呼应。',
-    peekMeta: ['NETEASE CLOUD', '04:31'],
-  },
-  {
-    id: 'tp-74',
-    source: 'blog',
-    sourceLabel: 'BLOG',
-    dateLabel: '2026-12-30',
-    time: '11:05',
-    essayId: 'log-071',
-    isPile: true,
-    clusterCount: 4,
-    summary: '从零构筑个人网络矩阵：双域视觉系统与克制的动效工程',
-    peekTitle: 'LOG.071 · 从零构筑个人网络矩阵',
-    peekBody: '拒绝模板与廉价霓虹——记录如何用同一份原子级设计核心承载深色光学网格与泛黄铅印周日副刊，并保持 68ch 正文神圣阅读区绝对静止。',
-    peekMeta: ['BLOG', '2026-12-30'],
-  },
-];
+  return ticks;
+}
 
-export const TAPE_ENTRIES: TapeEntry[] = RAW_ENTRIES.map((raw, idx) => ({
-  ...raw,
-  t: dateToT(raw.dateLabel, raw.time),
-  lane: raw.lane ?? LANES[idx % LANES.length],
-}));
+/**
+ * Generates dynamic minimap axis date markers directly from the hydrated real entry time span.
+ */
+export function buildDynamicMinimapMarkers(entries: TapeEntry[]): MinimapMarker[] {
+  const bounds = getEntriesTimeBounds(entries);
+  if (!bounds) return [];
 
-// Full 24-month ruler ticks (major year/quarter boundaries prioritized by collision-free thinning)
-export const RULER_TICKS: RulerTick[] = [
-  { t: dateToT('2025-01-01'), label: '2025 JAN', major: true },
-  { t: dateToT('2025-02-01'), label: 'FEB' },
-  { t: dateToT('2025-03-01'), label: 'MAR' },
-  { t: dateToT('2025-04-01'), label: '2025 APR', major: true },
-  { t: dateToT('2025-05-01'), label: 'MAY' },
-  { t: dateToT('2025-06-01'), label: 'JUN' },
-  { t: dateToT('2025-07-01'), label: '2025 JUL', major: true },
-  { t: dateToT('2025-08-01'), label: 'AUG' },
-  { t: dateToT('2025-09-01'), label: 'SEP' },
-  { t: dateToT('2025-10-01'), label: '2025 OCT', major: true },
-  { t: dateToT('2025-11-01'), label: 'NOV' },
-  { t: dateToT('2025-12-01'), label: 'DEC' },
-  { t: dateToT('2026-01-01'), label: '2026 JAN', major: true },
-  { t: dateToT('2026-02-01'), label: 'FEB' },
-  { t: dateToT('2026-03-01'), label: 'MAR' },
-  { t: dateToT('2026-04-01'), label: '2026 APR', major: true },
-  { t: dateToT('2026-05-01'), label: 'MAY' },
-  { t: dateToT('2026-06-01'), label: 'JUN' },
-  { t: dateToT('2026-07-01'), label: '2026 JUL', major: true },
-  { t: dateToT('2026-08-01'), label: 'AUG' },
-  { t: dateToT('2026-09-01'), label: 'SEP' },
-  { t: dateToT('2026-10-01'), label: '2026 OCT', major: true },
-  { t: dateToT('2026-11-01'), label: 'NOV' },
-  { t: dateToT('2026-12-01'), label: '2026 DEC', major: true },
-  { t: dateToT('2026-12-30'), label: '30 Wed', major: true },
-];
+  const { minMs, spanMs } = bounds;
+  const fracs = [0.03, 0.27, 0.51, 0.75, 0.97];
+  const out: MinimapMarker[] = [];
+  let prevLabel = '';
+
+  for (const frac of fracs) {
+    const ms = minMs + ((frac - 0.02) / 0.96) * spanMs;
+    const local = new Date(ms + TZ_OFFSET_MS);
+    const label = `${local.getUTCFullYear()} ${MONTH_UPPER[local.getUTCMonth()] ?? ''}`.trim();
+    if (label !== prevLabel || frac === 0.97) {
+      out.push({ frac, label });
+      prevLabel = label;
+    }
+  }
+  return out;
+}
+
+/**
+ * Formats an approximate YYYY-MM hint for empty minimap bins based on the live entry time span.
+ */
+export function formatMinimapBinHint(entries: TapeEntry[], binIndex: number, binCount: number): string {
+  const bounds = getEntriesTimeBounds(entries);
+  if (!bounds) return '';
+  const frac = (binIndex + 0.5) / Math.max(1, binCount);
+  const ms = bounds.minMs + frac * bounds.spanMs;
+  const local = new Date(ms + TZ_OFFSET_MS);
+  const y = local.getUTCFullYear();
+  const m = String(local.getUTCMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}

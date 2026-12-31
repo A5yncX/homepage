@@ -15,13 +15,13 @@
 import gsap from 'gsap';
 import { renderSingleFocusCardHTML, escapeHtml } from './detail-card.ts';
 import {
-  TAPE_ENTRIES,
-  RULER_TICKS,
+  buildDynamicRulerTicks,
+  buildDynamicMinimapMarkers,
+  formatMinimapBinHint,
   type TapeEntry,
   type TapeSource,
 } from '../data/archive-entries.ts';
 
-export { TAPE_ENTRIES, RULER_TICKS };
 export type { TapeEntry, TapeSource };
 export type TapeScale = 'days' | 'months' | 'years';
 export type TapeFilter = 'all' | TapeSource;
@@ -48,7 +48,7 @@ export function renderIconSvg(source: TapeSource): string {
 export class TapeDeckController {
   private host: HTMLElement;
 
-  private entries: TapeEntry[] = TAPE_ENTRIES;
+  private entries: TapeEntry[] = [];
   private scale: TapeScale = 'days';
   private filter: TapeFilter = 'all';
   private activePeekId: string | null = null;
@@ -89,7 +89,7 @@ export class TapeDeckController {
     this.mountDOM();
     this.renderTrack();
     this.bindEvents();
-    // Start scrolled cleanly toward the recent end (Dec 2026) so rich cards + Sakamoto/Axion thumbs are immediately visible!
+    // Start scrolled cleanly toward the recent end once live entries hydrate
     window.requestAnimationFrame(() => {
       this.scrollToRecent(false);
     });
@@ -245,13 +245,21 @@ export class TapeDeckController {
   }
 
   public setEntries(nextEntries: TapeEntry[]): void {
-    if (!Array.isArray(nextEntries) || nextEntries.length === 0) return;
+    if (!Array.isArray(nextEntries)) return;
+    const hadEntries = this.entries.length > 0;
     this.entries = nextEntries;
     if (this.activePeekId && !this.getFilteredEntries().some((e) => e.id === this.activePeekId)) {
       this.closePeek();
     }
+    this.lastMapW = 0;
     this.renderTrack();
-    this.syncMinimap();
+    if (!hadEntries && nextEntries.length > 0) {
+      window.requestAnimationFrame(() => {
+        this.scrollToRecent(false);
+      });
+    } else {
+      this.syncMinimap();
+    }
   }
 
   public getVisibleCards(): Array<{ id: string; entry: TapeEntry; el: HTMLElement; rect: DOMRect }> {
@@ -315,11 +323,12 @@ export class TapeDeckController {
     this.stageEl.style.height = `${stageH}px`;
     this.cardsLayer.classList.toggle('is-compact', compact);
 
-    // 1. Top Date Ruler — Dynamic collision-free thinning (0 overlaps at any scale or width!)
+    // 1. Top Date Ruler — Dynamic collision-free thinning computed from live entry timestamps
+    const dynamicTicks = buildDynamicRulerTicks(this.entries);
     const placedTicks: Array<{ left: number; right: number; x: number; label: string; major: boolean }> = [];
     const sortedCandidates = [
-      ...RULER_TICKS.filter((t) => t.major),
-      ...RULER_TICKS.filter((t) => !t.major),
+      ...dynamicTicks.filter((t) => t.major),
+      ...dynamicTicks.filter((t) => !t.major),
     ];
     for (const tk of sortedCandidates) {
       const x = Math.round(padX + tk.t * usableW);
@@ -512,8 +521,10 @@ export class TapeDeckController {
         const h = count === 0 ? 2 : Math.round(5 + norm * 27);
         const targetScale = Number((h / maxBarH).toFixed(4));
         const level = count === 0 ? 0 : Math.min(5, Math.max(1, Math.ceil(norm * 5)));
-        const dateHint = binLabels[i] || (i < 16 ? '2026-11' : '2026-12');
-        const tipText = `${dateHint} · ${count} ${count === 1 ? 'entry' : 'entries'}`;
+        const dateHint = binLabels[i] || formatMinimapBinHint(this.entries, i, binCount);
+        const tipText = dateHint
+          ? `${dateHint} · ${count} ${count === 1 ? 'entry' : 'entries'}`
+          : `${count} ${count === 1 ? 'entry' : 'entries'}`;
 
         bar.setAttribute('data-level', String(level));
         bar.setAttribute('data-bin-tip', tipText);
@@ -560,23 +571,19 @@ export class TapeDeckController {
         const h = count === 0 ? 2 : Math.round(5 + norm * 27);
         const targetScale = Number((h / maxBarH).toFixed(4));
         const level = count === 0 ? 0 : Math.min(5, Math.max(1, Math.ceil(norm * 5)));
-        const dateHint = binLabels[i] || (i < 16 ? '2026-11' : '2026-12');
-        const tipText = `${dateHint} · ${count} ${count === 1 ? 'entry' : 'entries'}`;
-        return `<rect class="tape-map-bar" data-level="${level}" data-bin-tip="${tipText}" data-target-scale="${targetScale}" x="${x}" y="${baseY - maxBarH}" width="${barW}" height="${maxBarH}" fill="var(--ax-map-step-${level})" style="transform:scaleY(${targetScale})"><title>${tipText}</title></rect>`;
+        const dateHint = binLabels[i] || formatMinimapBinHint(this.entries, i, binCount);
+        const tipText = dateHint
+          ? `${dateHint} · ${count} ${count === 1 ? 'entry' : 'entries'}`
+          : `${count} ${count === 1 ? 'entry' : 'entries'}`;
+        return `<rect class="tape-map-bar" data-level="${level}" data-bin-tip="${escapeHtml(tipText)}" data-target-scale="${targetScale}" x="${x}" y="${baseY - maxBarH}" width="${barW}" height="${maxBarH}" fill="var(--ax-map-step-${level})" style="transform:scaleY(${targetScale})"><title>${escapeHtml(tipText)}</title></rect>`;
       })
       .join('');
 
-    const monthMarkers = [
-      { frac: 0.03, label: '2025 JAN' },
-      { frac: 0.27, label: '2025 JUL' },
-      { frac: 0.51, label: '2026 JAN' },
-      { frac: 0.75, label: '2026 JUL' },
-      { frac: 0.97, label: '2026 DEC' },
-    ];
+    const monthMarkers = buildDynamicMinimapMarkers(this.entries);
     const labelsSvg = monthMarkers
       .map(({ frac, label }) => {
         const lx = Math.round(padL + frac * innerW);
-        return `<text class="tape-map-axis-lbl" x="${lx}" y="50" text-anchor="${frac > 0.85 ? 'end' : 'start'}">${label}</text>`;
+        return `<text class="tape-map-axis-lbl" x="${lx}" y="50" text-anchor="${frac > 0.85 ? 'end' : 'start'}">${escapeHtml(label)}</text>`;
       })
       .join('');
 

@@ -14,7 +14,6 @@
 import gsap from 'gsap';
 import { Flip } from 'gsap/Flip';
 import {
-  TAPE_ENTRIES,
   renderIconSvg,
   type TapeEntry,
   type TapeFilter,
@@ -31,6 +30,7 @@ gsap.registerPlugin(Flip);
 export interface ThreadStreamCallbacks {
   onQuietChange: (isQuiet: boolean) => void;
   onSpineMove: () => void;
+  onRetry?: () => void;
 }
 
 export interface ThreadRowSnapshot {
@@ -76,6 +76,7 @@ function parseDateMeta(isoDate: string): {
 
 function sortNewestFirst(entries: TapeEntry[]): TapeEntry[] {
   return [...entries].sort((a, b) => {
+    if (b.timestampMs !== a.timestampMs) return b.timestampMs - a.timestampMs;
     const ka = `${a.dateLabel} ${a.time}`;
     const kb = `${b.dateLabel} ${b.time}`;
     return kb.localeCompare(ka);
@@ -111,7 +112,9 @@ function groupByDateNewestFirst(entries: TapeEntry[]): DayGroup[] {
 export class ThreadStreamController {
   private host: HTMLElement;
   private callbacks: ThreadStreamCallbacks;
-  private entries: TapeEntry[] = TAPE_ENTRIES;
+  private entries: TapeEntry[] = [];
+  private feedStatus: 'loading' | 'ready' | 'error' = 'loading';
+  private errorReason = '';
   private filter: TapeFilter = 'all';
   private activeId: string | null = null;
   private hasRolledOnce = false;
@@ -178,9 +181,23 @@ export class ThreadStreamController {
     return this.host.querySelector<HTMLElement>('[data-thread-spine]');
   }
 
+  public setFeedStatus(status: 'loading' | 'error', reason = ''): void {
+    this.feedStatus = status;
+    this.errorReason = reason;
+    if (status === 'error' && this.entries.length === 0) {
+      this.activeId = null;
+      this.callbacks.onQuietChange(false);
+    }
+    this.render();
+    this.observeSpine();
+    this.callbacks.onSpineMove();
+  }
+
   public setEntries(nextEntries: TapeEntry[]): void {
-    if (!Array.isArray(nextEntries) || nextEntries.length === 0) return;
+    if (!Array.isArray(nextEntries)) return;
     this.entries = nextEntries;
+    this.feedStatus = 'ready';
+    this.errorReason = '';
     if (this.activeId && !this.getFilteredSorted().some((e) => e.id === this.activeId)) {
       this.activeId = null;
       this.callbacks.onQuietChange(false);
@@ -221,7 +238,7 @@ export class ThreadStreamController {
   }
 
   public triggerOdometerRoll(): void {
-    if (this.hasRolledOnce) return;
+    if (this.hasRolledOnce || this.entries.length === 0) return;
     this.hasRolledOnce = true;
     rollOdometers(this.host, false);
   }
@@ -513,107 +530,132 @@ export class ThreadStreamController {
   }
 
   private render(): void {
-    const groups = groupByDateNewestFirst(this.getFilteredSorted());
-    let lastMonthKey = '';
-    let globalIndex = 0;
+    const filtered = this.getFilteredSorted();
+    let html = '';
 
-    // Limit 10-row mechanical odometer drums to top Page 2 viewport items (cuts ~7,800 offscreen DOM spans!)
-    const ODOMETER_ENTRY_LIMIT = 10;
+    if (this.feedStatus === 'loading' && this.entries.length === 0) {
+      html = `
+        <div class="ax-thread-status" role="status" aria-live="polite" data-feed-state="loading">
+          <span class="ax-thread-status-label">SYNCING LIVE TELEMETRY...</span>
+        </div>
+      `;
+    } else if (this.feedStatus === 'error' && this.entries.length === 0) {
+      const detail = this.errorReason ? ` (${escapeHtml(this.errorReason)})` : '';
+      html = `
+        <div class="ax-thread-status" role="status" aria-live="polite" data-feed-state="error">
+          <span class="ax-thread-status-label">LIVE FEED OFFLINE${detail}</span>
+          <button type="button" class="ax-inline-tab ax-thread-retry" data-feed-retry>RETRY</button>
+        </div>
+      `;
+    } else if (filtered.length === 0) {
+      html = `
+        <div class="ax-thread-status" role="status" aria-live="polite" data-feed-state="empty">
+          <span class="ax-thread-status-label">NO LIVE ENTRIES</span>
+        </div>
+      `;
+    } else {
+      const groups = groupByDateNewestFirst(filtered);
+      let lastMonthKey = '';
+      let globalIndex = 0;
 
-    const html = groups
-      .map((group, groupIdx) => {
-        const showMonth = group.monthKey !== lastMonthKey;
-        lastMonthKey = group.monthKey;
-        const useHeaderDrums = groupIdx < 3;
+      // Limit 10-row mechanical odometer drums to top Page 2 viewport items
+      const ODOMETER_ENTRY_LIMIT = 10;
 
-        const yearHtml = useHeaderDrums
-          ? renderOdometerHTML(group.yearStr)
-          : `<span class="ax-odo-plain">${escapeHtml(group.yearStr)}</span>`;
-        const dayNumHtml = useHeaderDrums
-          ? renderOdometerHTML(group.dayNum)
-          : `<span class="ax-odo-plain">${escapeHtml(group.dayNum)}</span>`;
+      html = groups
+        .map((group, groupIdx) => {
+          const showMonth = group.monthKey !== lastMonthKey;
+          lastMonthKey = group.monthKey;
+          const useHeaderDrums = groupIdx < 3;
 
-        const monthHtml = showMonth
-          ? `
-            <div class="ax-trace-month-row" data-flip-id="m-${escapeHtml(group.monthKey)}">
-              <span class="ax-trace-month-label">${yearHtml} ${escapeHtml(group.monthShort)}</span>
-            </div>
-          `
-          : '';
+          const yearHtml = useHeaderDrums
+            ? renderOdometerHTML(group.yearStr)
+            : `<span class="ax-odo-plain">${escapeHtml(group.yearStr)}</span>`;
+          const dayNumHtml = useHeaderDrums
+            ? renderOdometerHTML(group.dayNum)
+            : `<span class="ax-odo-plain">${escapeHtml(group.dayNum)}</span>`;
 
-        const itemsHtml = group.entries
-          .map((entry) => {
-            const isBlog = entry.source === 'blog';
-            const isSelected = this.activeId === entry.id;
-            const sideClass = globalIndex % 2 === 0 ? 'is-right' : 'is-left';
-            const useEntryDrums = globalIndex < ODOMETER_ENTRY_LIMIT;
-            globalIndex += 1;
+          const monthHtml = showMonth
+            ? `
+              <div class="ax-trace-month-row" data-flip-id="m-${escapeHtml(group.monthKey)}">
+                <span class="ax-trace-month-label">${yearHtml} ${escapeHtml(group.monthShort)}</span>
+              </div>
+            `
+            : '';
 
-            const itemClasses = [
-              'ax-trace-item',
-              sideClass,
-              isBlog ? 's-blog' : '',
-              entry.source === 'fedi' ? 'ax-fedi-item' : '',
-              isSelected ? 'is-selected' : '',
-            ]
-              .filter(Boolean)
-              .join(' ');
+          const itemsHtml = group.entries
+            .map((entry) => {
+              const isBlog = entry.source === 'blog';
+              const isSelected = this.activeId === entry.id;
+              const sideClass = globalIndex % 2 === 0 ? 'is-right' : 'is-left';
+              const useEntryDrums = globalIndex < ODOMETER_ENTRY_LIMIT;
+              globalIndex += 1;
 
-            const safeSummary = escapeHtml(entry.summary);
-            const summaryHtml =
-              entry.source === 'garmin' && useEntryDrums
-                ? enhanceTelemetryNumbersHTML(entry.summary)
-                : safeSummary;
-            const timeHtml = useEntryDrums
-              ? renderOdometerHTML(entry.time)
-              : `<span class="ax-odo-plain">${escapeHtml(entry.time)}</span>`;
+              const itemClasses = [
+                'ax-trace-item',
+                sideClass,
+                isBlog ? 's-blog' : '',
+                entry.source === 'fedi' ? 'ax-fedi-item' : '',
+                isSelected ? 'is-selected' : '',
+              ]
+                .filter(Boolean)
+                .join(' ');
 
-            return `
-              <article class="${itemClasses}" data-trace-id="${escapeHtml(entry.id)}" data-flip-id="item-${escapeHtml(entry.id)}">
-                <span class="ax-trace-axis-cell" aria-hidden="true">
-                  <span class="ax-trace-leader"></span>
-                  <span class="ax-trace-node"></span>
-                </span>
-                <button
-                  type="button"
-                  class="ax-trace-row"
-                  data-trace-toggle="${escapeHtml(entry.id)}"
-                  aria-pressed="${isSelected ? 'true' : 'false'}"
-                >
-                  ${
-                    entry.thumb
-                      ? `<img class="ax-trace-thumb" src="${escapeHtml(entry.thumb)}" alt="" loading="lazy" />`
-                      : ''
-                  }
-                  <span class="ax-trace-content">
-                    <span class="ax-trace-summary">${summaryHtml}</span>
-                    <span class="ax-trace-meta">
-                      <span class="ax-trace-time">${timeHtml}</span>
-                      <span class="ax-trace-meta-dot" aria-hidden="true">·</span>
-                      <span class="ax-trace-source">
-                        ${renderIconSvg(entry.source)}
-                        <span class="ax-trace-source-text">${escapeHtml(entry.sourceLabel)}</span>
-                        ${isBlog ? '<span class="ax-trace-source-arrow" aria-hidden="true">↗</span>' : ''}
+              const safeSummary = escapeHtml(entry.summary);
+              const summaryHtml =
+                entry.source === 'garmin' && useEntryDrums
+                  ? enhanceTelemetryNumbersHTML(entry.summary)
+                  : safeSummary;
+              const timeHtml = useEntryDrums
+                ? renderOdometerHTML(entry.time)
+                : `<span class="ax-odo-plain">${escapeHtml(entry.time)}</span>`;
+
+              return `
+                <article class="${itemClasses}" data-trace-id="${escapeHtml(entry.id)}" data-flip-id="item-${escapeHtml(entry.id)}">
+                  <span class="ax-trace-axis-cell" aria-hidden="true">
+                    <span class="ax-trace-leader"></span>
+                    <span class="ax-trace-node"></span>
+                  </span>
+                  <button
+                    type="button"
+                    class="ax-trace-row"
+                    data-trace-toggle="${escapeHtml(entry.id)}"
+                    aria-pressed="${isSelected ? 'true' : 'false'}"
+                  >
+                    ${
+                      entry.thumb
+                        ? `<img class="ax-trace-thumb" src="${escapeHtml(entry.thumb)}" alt="" loading="lazy" />`
+                        : ''
+                    }
+                    <span class="ax-trace-content">
+                      <span class="ax-trace-summary">${summaryHtml}</span>
+                      <span class="ax-trace-meta">
+                        <span class="ax-trace-time">${timeHtml}</span>
+                        <span class="ax-trace-meta-dot" aria-hidden="true">·</span>
+                        <span class="ax-trace-source">
+                          ${renderIconSvg(entry.source)}
+                          <span class="ax-trace-source-text">${escapeHtml(entry.sourceLabel)}</span>
+                          ${isBlog ? '<span class="ax-trace-source-arrow" aria-hidden="true">↗</span>' : ''}
+                        </span>
                       </span>
                     </span>
-                  </span>
-                </button>
-              </article>
-            `;
-          })
-          .join('');
+                  </button>
+                </article>
+              `;
+            })
+            .join('');
 
-        return `
-          ${monthHtml}
-          <div class="ax-trace-day-group" data-day="${escapeHtml(group.dayKey)}" data-flip-id="day-${escapeHtml(group.dayKey)}">
-            <div class="ax-trace-day-marker">
-              <span class="ax-trace-day-label">${dayNumHtml} ${escapeHtml(group.weekday)}</span>
+          return `
+            ${monthHtml}
+            <div class="ax-trace-day-group" data-day="${escapeHtml(group.dayKey)}" data-flip-id="day-${escapeHtml(group.dayKey)}">
+              <div class="ax-trace-day-marker">
+                <span class="ax-trace-day-label">${dayNumHtml} ${escapeHtml(group.weekday)}</span>
+              </div>
+              <div class="ax-trace-entries">${itemsHtml}</div>
             </div>
-            <div class="ax-trace-entries">${itemsHtml}</div>
-          </div>
-        `;
-      })
-      .join('');
+          `;
+        })
+        .join('');
+    }
 
     this.host.innerHTML = `
       <div class="ax-thread-layout ${this.activeId ? 'has-side-detail' : ''}" data-thread-layout>
@@ -656,6 +698,11 @@ export class ThreadStreamController {
     const onClick = (ev: Event) => {
       const target = ev.target as HTMLElement | null;
       if (!target) return;
+
+      if (target.closest('[data-feed-retry]')) {
+        this.callbacks.onRetry?.();
+        return;
+      }
 
       if (target.closest('[data-side-close]')) {
         this.closeDetail();
